@@ -17,7 +17,7 @@ integration:
 	go test -race -count=1 -tags integration $(MODULES)
 
 lock-recovery:
-	go test -race -count=1 -tags lockrecovery ./core/pkg/lock/... ./core/pkg/lease/... ./core/pkg/tfapply/...
+	go test -race -count=1 -tags lockrecovery ./core/pkg/lock/... ./core/pkg/lease/... ./core/pkg/tfapply/... ./core/pkg/preflight/...
 
 # Core must build and pass with no workspace, i.e. no access to enterprise.
 core-standalone:
