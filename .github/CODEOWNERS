@@ -1,0 +1,5 @@
+# Boundary-critical paths need an owner's review.
+/core/pkg/                 @SmartTarun
+/enterprise/               @SmartTarun
+/tools/boundarycheck/      @SmartTarun
+/.github/                  @SmartTarun
