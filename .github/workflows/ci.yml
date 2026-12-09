@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Job names are the required status checks on main (scripts/require-checks.sh).
+# Renaming a job silently breaks branch protection.
+jobs:
+  boundary:
+    name: boundary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - run: make boundary vet
+
+  unit:
+    name: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - run: make unit
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    needs: [boundary]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - run: make integration
+
+  lock-recovery:
+    name: lock-recovery
+    runs-on: ubuntu-latest
+    needs: [boundary]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - run: make lock-recovery
+
+  core-standalone:
+    name: core-standalone
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - run: make core-standalone
