@@ -1,0 +1,6 @@
+/bin/
+*.test
+*.out
+.idea/
+.vscode/
+node_modules/
