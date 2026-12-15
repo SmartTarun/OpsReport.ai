@@ -100,7 +100,7 @@ func rank(chunks []Chunk, query string, k int) []Hit {
 	}
 	avg := float64(total) / float64(len(chunks))
 	n := float64(len(chunks))
-	var hits []Hit
+	hits := []Hit{}
 	for i, d := range docs {
 		tf := map[string]int{}
 		for _, t := range d {

@@ -568,7 +568,7 @@ func (s *Service) Releases() []Release {
 func (s *Service) Deployments(filter func(Deployment) bool) []Deployment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []Deployment
+	out := []Deployment{}
 	for _, d := range s.data.Deployments {
 		c := cloneDep(d)
 		if filter == nil || filter(c) {
@@ -591,7 +591,7 @@ type InboxItem struct {
 func (s *Service) Inbox(user string) []InboxItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []InboxItem
+	out := []InboxItem{}
 	for _, d := range s.data.Deployments {
 		if d.Status != AwaitingApproval {
 			continue

@@ -29,6 +29,7 @@ function aiBadge(st) {
 async function viewHome() {
   if (!features.engagements) return viewEnvironments();
   const t = await api("/api/fde/today");
+  t.engagements ||= []; t.approvals ||= []; t.runs ||= [];
   const active = t.engagements.filter((e) => e.stage !== "closed");
   const soon = active.filter((e) => e.daysToGoLive != null && e.daysToGoLive >= 0 && e.daysToGoLive <= 30);
   const mine = t.approvals.filter((a) => a.canDecide);
@@ -113,7 +114,7 @@ async function viewEngagement(id, tab) {
 const strip = (e) => ({ name: e.name, customer: e.customer, summary: e.summary, stage: e.stage, goLive: e.goLive, repos: e.repos, environments: e.environments, team: e.team });
 
 async function tabOverview(body, e) {
-  const ov = features.lifecycles ? await api("/api/overview") : [];
+  const ov = (features.lifecycles ? await api("/api/overview") : []) || [];
   const mine = ov.filter((r) => e.repos.includes(r.repo.replace(/^hosted:/, "")));
   body.append(h("div", { class: "kpis" }, kpi(e.documents, "documents", engHref(e.id, "documents")), kpi(`${e.signedOff}/${e.requirements}`, "requirements signed off", engHref(e.id, "requirements")),
     kpi(e.mustOpen, "must-haves still open", engHref(e.id, "requirements")), kpi(e.awaitingApproval, "deployments awaiting sign-off", "#/approvals"),
