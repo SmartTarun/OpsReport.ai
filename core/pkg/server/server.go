@@ -37,6 +37,8 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
@@ -54,6 +56,9 @@ type Options struct {
 	Repos      *gitserver.Server  // built-in Git hosting (nil = off)
 	Tokens     *gitserver.Tokens  // personal access tokens for Git over HTTP
 	GitBackend string             // path of git-http-backend; default from git --exec-path
+
+	Graph     *graph.Store      // release graph read model (nil = off)
+	GraphSync *graphsync.Syncer // indexer behind POST /api/graph/sync
 }
 
 const maxWebhookBody = 25 << 20 // GitHub caps payloads at 25 MB
@@ -85,6 +90,7 @@ func Handler(o Options) http.Handler {
 		_ = o.Engine.Metrics().WritePrometheus(w)
 	})
 	o.registerConsole(mux)
+	o.registerGraph(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }

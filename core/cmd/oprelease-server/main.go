@@ -27,6 +27,8 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
@@ -226,6 +228,32 @@ func run() error {
 			return err
 		}
 		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
+	}
+	// Release graph: an embedded SQLite read model (no extra service to run,
+	// works air-gapped). The systems of record stay authoritative.
+	if env("OPRELEASE_GRAPH", "true") == "true" {
+		g, err := graph.Open(filepath.Join(dataDir, "graph.db"), graph.ReleaseSchema())
+		if err != nil {
+			return err
+		}
+		defer g.Close()
+		syncer := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: opts.Repos, Keys: trust}}
+		kick := make(chan struct{}, 1)
+		poke := func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+		if lc != nil {
+			lc.OnQueued(func(lifecycle.Deployment) { poke() })
+		}
+		if opts.Repos != nil {
+			next := opts.Repos.OnPush
+			opts.Repos.OnPush = func(p gitserver.Push) { next(p); poke() }
+		}
+		go syncer.Run(ctx, 10*time.Second, kick, logger.Printf)
+		opts.Graph, opts.GraphSync = g, syncer
 	}
 	srv := &http.Server{Addr: env("OPRELEASE_ADDR", ":8080"), ReadHeaderTimeout: 10 * time.Second,
 		Handler: server.Handler(opts)}
