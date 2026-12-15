@@ -27,15 +27,20 @@ type HealthSpec struct {
 
 // ProbeSpec declares one probe. Fields used depend on Type.
 type ProbeSpec struct {
-	Name         string   `json:"name"`
-	Type         string   `json:"type"` // localstack | s3_bucket | s3_object | sqs_queue | dynamodb_table | http
-	Services     []string `json:"services,omitempty"`
-	Bucket       string   `json:"bucket,omitempty"`
-	Key          string   `json:"key,omitempty"`
-	Queue        string   `json:"queue,omitempty"`
-	Table        string   `json:"table,omitempty"`
-	URL          string   `json:"url,omitempty"`
-	ExpectStatus int      `json:"expectStatus,omitempty"`
+	Name         string   `yaml:"name,omitempty" json:"name"`
+	Type         string   `yaml:"type,omitempty" json:"type"` // localstack | s3_bucket | s3_object | sqs_queue | dynamodb_table | http | prometheus
+	Services     []string `yaml:"services,omitempty" json:"services,omitempty"`
+	Bucket       string   `yaml:"bucket,omitempty" json:"bucket,omitempty"`
+	Key          string   `yaml:"key,omitempty" json:"key,omitempty"`
+	Queue        string   `yaml:"queue,omitempty" json:"queue,omitempty"`
+	Table        string   `yaml:"table,omitempty" json:"table,omitempty"`
+	URL          string   `yaml:"url,omitempty" json:"url,omitempty"`
+	ExpectStatus int      `yaml:"expectStatus,omitempty" json:"expectStatus,omitempty"`
+	// prometheus: an instant query whose single value must stay within
+	// [Min, Max] (e.g. error rate, p95 latency). Nil bounds are not checked.
+	Query string   `yaml:"query,omitempty" json:"query,omitempty"`
+	Min   *float64 `yaml:"min,omitempty" json:"min,omitempty"`
+	Max   *float64 `yaml:"max,omitempty" json:"max,omitempty"`
 }
 
 // Duration is a time.Duration that reads "30s" style JSON strings.
@@ -65,11 +70,12 @@ func LoadHealthSpec(path string) (HealthSpec, error) {
 	if err := dec.Decode(&s); err != nil {
 		return HealthSpec{}, fmt.Errorf("%w: %s: %v", ErrInvalidHealthSpec, path, err)
 	}
-	s = s.withDefaults()
+	s = s.WithDefaults()
 	return s, s.Validate()
 }
 
-func (s HealthSpec) withDefaults() HealthSpec {
+// WithDefaults fills unset timings (60s window, 2s interval, 3 rounds, 5s timeout).
+func (s HealthSpec) WithDefaults() HealthSpec {
 	if s.Window == 0 {
 		s.Window = Duration(60 * time.Second)
 	}
@@ -101,7 +107,7 @@ func (s HealthSpec) Validate() error {
 		seen[p.Name] = true
 		need := map[string][]string{
 			"localstack": {p.firstService()}, "s3_bucket": {p.Bucket}, "s3_object": {p.Bucket, p.Key},
-			"sqs_queue": {p.Queue}, "dynamodb_table": {p.Table}, "http": {p.URL},
+			"sqs_queue": {p.Queue}, "dynamodb_table": {p.Table}, "http": {p.URL}, "prometheus": {p.URL, p.Query},
 		}
 		fields, ok := need[p.Type]
 		if !ok {
@@ -111,6 +117,9 @@ func (s HealthSpec) Validate() error {
 			if f == "" {
 				return bad("probe %q: missing required field for type %s", p.Name, p.Type)
 			}
+		}
+		if p.Type == "prometheus" && p.Min == nil && p.Max == nil {
+			return bad("probe %q: a prometheus probe needs min or max", p.Name)
 		}
 	}
 	if s.Consecutive < 1 || time.Duration(s.Interval)*time.Duration(s.Consecutive-1) > time.Duration(s.Window) {
@@ -155,6 +164,8 @@ func (s HealthSpec) Build(env Env) []Probe {
 			out = append(out, DynamoDBTable{ProbeName: p.Name, Table: p.Table, AWS: env.AWS})
 		case "http":
 			out = append(out, HTTPCheck{ProbeName: p.Name, URL: p.URL, ExpectStatus: p.ExpectStatus, HTTP: env.HTTP})
+		case "prometheus":
+			out = append(out, PromThreshold{ProbeName: p.Name, URL: p.URL, Query: p.Query, Min: p.Min, Max: p.Max, HTTP: env.HTTP})
 		}
 	}
 	return out

@@ -30,7 +30,10 @@ func DirDigest(dir string, include func(rel string) bool) (string, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") {
+			// Hidden directories (.terraform, .git) are tooling, except
+			// .modules: catalog modules vendored by the pipeline are part
+			// of the configuration and must be pinned by the hash.
+			if strings.HasPrefix(d.Name(), ".") && d.Name() != VendorDir {
 				return filepath.SkipDir
 			}
 			return nil
@@ -70,6 +73,9 @@ func DirDigest(dir string, include func(rel string) bool) (string, error) {
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// VendorDir is where pipelines vendor catalog modules inside a workspace.
+const VendorDir = ".modules"
 
 // IsTerraformConfig selects the files that define a Terraform root module:
 // *.tf, *.tf.json, *.tfvars, *.tfvars.json and .terraform.lock.hcl.

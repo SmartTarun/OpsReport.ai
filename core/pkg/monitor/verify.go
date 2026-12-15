@@ -19,7 +19,7 @@ type Verification struct {
 // back). A cancelled ctx returns unhealthy with the cancellation reason.
 // observe, if non-nil, receives every round's results (for metrics).
 func Verify(ctx context.Context, s HealthSpec, probes []Probe, observe func([]Result)) Verification {
-	s = s.withDefaults()
+	s = s.WithDefaults()
 	deadline := time.Now().Add(time.Duration(s.Window))
 	var v Verification
 	for {

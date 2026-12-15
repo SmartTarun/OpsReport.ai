@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundlebuild"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
@@ -57,12 +59,15 @@ func (r envRunner) Run(ctx context.Context, dir, name string, args ...string) ([
 
 // prepared is a commit checked out, planned and sealed into a bundle.
 type prepared struct {
+	ns         string // workspace namespace
 	Commit     string
 	Src        string
 	Spec       bundlebuild.Spec
 	Health     monitor.HealthSpec
 	Result     bundlebuild.Result
 	BundlePath string
+	Cost       *cost.Report // nil without a pipeline file
+	File       *filePlan    // nil for legacy oprelease.json repos
 }
 
 func (p *prepared) binding(ws string) (bundle.StateBinding, bool) {
@@ -95,42 +100,90 @@ func (e *Engine) backendConfig(path, ws string) error {
 }
 
 func (e *Engine) tf(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	r, err := e.tfRunner().Run(ctx, dir, args...)
+	return e.tfEnv(ctx, dir, nil, args...)
+}
+
+// tfEnv runs terraform with extra environment variables.
+func (e *Engine) tfEnv(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
+	rn := e.tfRunner()
+	rn.Env = append(slices.Clone(rn.Env), extra...)
+	r, err := rn.Run(ctx, dir, args...)
 	if err == nil && (r.ExitCode != 0 || r.Interrupted) {
 		err = fmt.Errorf("terraform %s: exit %d: %s", args[0], r.ExitCode, tailStr(r.Stderr, 1500))
 	}
 	return r.Stdout, err
 }
 
+// source identifies where a release comes from and where it goes.
+type source struct {
+	Repo, CloneURL, Kind, Environment string
+}
+
+// namespace prefixes workspace names: "owner/repo" without lifecycles,
+// "owner/repo/<env>" with them, so each environment has its own state,
+// leases and Terraform lock.
+func (s source) namespace() string {
+	if s.Environment == "" {
+		return s.Repo
+	}
+	return s.Repo + "/" + s.Environment
+}
+
+// logicalConfigRoots maps un-namespaced workspace names to config root
+// hashes, comparable across environments.
+func (p *prepared) logicalConfigRoots() map[string]string {
+	out := map[string]string{}
+	for _, sb := range p.Result.Bundle.Manifest.StateBindings {
+		out[strings.TrimPrefix(sb.Workspace, p.ns+"/")] = sb.ConfigRootHash
+	}
+	return out
+}
+
 // prepare checks out commit into dir, plans every workspace and builds the
-// signed bundle. Workspace names are namespaced by repo ("owner/repo/ws") so
-// leases and state keys never collide across repositories.
-func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir, label string) (*prepared, error) {
-	tok, err := e.token(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("github token: %w", err)
+// signed bundle. Workspace names are namespaced (see source.namespace) so
+// leases and state keys never collide across repositories or environments.
+// With an environment, terraform plan sees TF_VAR_environment.
+func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, dir, label string) (*prepared, error) {
+	repo := so.namespace()
+	tok := ""
+	if so.Kind != SourceHosted {
+		var err error
+		if tok, err = e.token(ctx); err != nil {
+			return nil, fmt.Errorf("github token: %w", err)
+		}
 	}
 	src := filepath.Join(dir, "src")
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
-	if err := github.Checkout(ctx, e.c.GitBin, cloneURL, commit, src, tok); err != nil {
+	if err := github.Checkout(ctx, e.c.GitBin, so.CloneURL, commit, src, tok); err != nil {
 		return nil, err
 	}
 	e.step(runID, label+"checkout", "ok", shortSHA(commit))
 
-	spec, err := bundlebuild.LoadSpec(filepath.Join(src, SpecFile))
+	spec, health, fp, err := e.specs(src, dir, so.Environment, so.Repo)
 	if err != nil {
 		return nil, err
 	}
-	health, err := monitor.LoadHealthSpec(filepath.Join(src, HealthFile))
-	if err != nil {
-		return nil, err
+	if fp != nil {
+		e.step(runID, label+"pipeline.loaded", "ok", filepath.Base(fp.Path))
+		if err := e.vendorModules(ctx, runID, label, fp, spec); err != nil {
+			return nil, err
+		}
+		if label == "" { // a rollback restores a release that already passed its checks
+			if err := e.scriptChecks(ctx, runID, fp, src, commit); err != nil {
+				return nil, err
+			}
+		}
 	}
 	spec.CommitSHA = commit
 	spec.VersionID = spec.VersionID + "+" + shortSHA(commit)
 	if spec.OPA.Binary == "" {
 		spec.OPA.Binary = e.c.OPABin
+	}
+	var planEnv []string
+	if so.Environment != "" {
+		planEnv = []string{"TF_VAR_environment=" + so.Environment}
 	}
 	for i := range spec.Workspaces {
 		w := &spec.Workspaces[i]
@@ -154,9 +207,23 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 			return nil, err
 		}
 		e.step(runID, label+"terraform.init", "ok", w.Name)
+	}
+	if fp != nil && label == "" {
+		if err := e.terraformChecks(ctx, runID, fp, spec); err != nil {
+			return nil, err
+		}
+	}
+	for i := range spec.Workspaces {
+		w := &spec.Workspaces[i]
+		env := planEnv
+		if fp != nil {
+			// The server's own variables (environment, aws_endpoint) come last
+			// and cannot be overridden by the file (validation refuses it too).
+			env = append(fp.Resolved.Environ(strings.TrimPrefix(w.Name, repo+"/")), planEnv...)
+		}
 		// Planning does not take the state lock: a saved plan is rejected by
 		// apply if the state moved since, and apply itself runs under the lease.
-		if _, err := e.tf(ctx, w.Dir, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
+		if _, err := e.tfEnv(ctx, w.Dir, env, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
 			return nil, err
 		}
 		js, err := e.tf(ctx, w.Dir, "show", "-json", "-no-color", w.Plan)
@@ -171,9 +238,30 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 
 	b := bundlebuild.Builder{Runner: envRunner{e.env()}, Signers: []dsse.Signer{e.c.Signer},
 		TerraformBin: e.c.TerraformBin, GitBin: e.c.GitBin}
+	b.Evaluator = e.c.Evaluator
+	var gate *gateEvaluator
+	if fp != nil {
+		table := e.c.Prices
+		if table == nil {
+			table = cost.Default()
+		}
+		var next bundlebuild.Evaluator = bundlebuild.OPAEvaluator{Bin: spec.OPA.Binary, Runner: b.Runner}
+		if e.c.Evaluator != nil {
+			next = e.c.Evaluator
+		}
+		gate = &gateEvaluator{next: next, table: table,
+			budget: fp.Resolved.Budget, advisory: label != ""}
+		b.Evaluator = gate
+	}
 	res, err := b.Build(ctx, spec)
 	if err != nil {
 		return nil, err
+	}
+	var report *cost.Report
+	if gate != nil && gate.report != nil {
+		report = gate.report
+		e.step(runID, label+"cost.estimated", map[bool]string{true: "ok", false: "fail"}[len(fp.Resolved.Budget.Check(*report)) == 0 || label != ""],
+			fmt.Sprintf("%.2f -> %.2f %s/month (%+.2f)", report.Before, report.After, report.Currency, report.Delta))
 	}
 	raw, err := res.Bundle.Encode()
 	if err != nil {
@@ -188,7 +276,7 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 		verdict = "fail"
 	}
 	e.step(runID, label+"bundle.sealed", verdict, res.Digest)
-	return &prepared{Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp}, nil
+	return &prepared{ns: repo, Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp, Cost: report, File: fp}, nil
 }
 
 func tailStr(b []byte, n int) string {

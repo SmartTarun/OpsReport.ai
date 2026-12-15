@@ -1,0 +1,468 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oprelease.ai/schema/oprelease.json",
+  "title": "Oprelease pipeline (.oprelease.yml)",
+  "description": "What a release of this repository is, how it is checked and what healthy means after it is applied. Stages are fixed: checks, plan, signed bundle with policy and cost gates, preflight, approvals, lease-locked apply, verify, rollback.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "workspaces",
+    "policies",
+    "monitoring"
+  ],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "File format version."
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "Pipeline name (defaults to the repository name)."
+    },
+    "trigger": {
+      "$ref": "#/$defs/trigger"
+    },
+    "variables": {
+      "$ref": "#/$defs/variables",
+      "description": "Terraform variables (TF_VAR_*) for every environment and workspace."
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/artifact"
+      },
+      "description": "Container images released with the infrastructure, pinned by digest."
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/module"
+      },
+      "description": "Predefined catalog modules, vendored into each workspace as .modules/<name>. Reference them with source = \"./.modules/<name>\"."
+    },
+    "workspaces": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/workspace"
+      },
+      "description": "Terraform root modules, applied in dependency order under a lease."
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/check"
+      },
+      "description": "Run before planning. Any failure stops the release."
+    },
+    "policies": {
+      "$ref": "#/$defs/policies"
+    },
+    "cost": {
+      "$ref": "#/$defs/budget",
+      "description": "Default cost budget. The estimate is sealed in the bundle as the signed cost.budget attestation."
+    },
+    "monitoring": {
+      "$ref": "#/$defs/monitoring"
+    },
+    "environments": {
+      "type": "object",
+      "description": "Overrides per environment (dev, qa, prod, ...). Approvals are configured on the environment by the platform, not here.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/environment"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "relpath": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "^/|^\\.\\.(/|$)|\\\\"
+      },
+      "description": "Path relative to the repository root."
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$",
+      "examples": [
+        "30s",
+        "2m"
+      ]
+    },
+    "variables": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+        "not": {
+          "enum": [
+            "environment",
+            "aws_endpoint"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "array",
+          "object"
+        ]
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which pushes start a release.",
+      "properties": {
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Branch globs (* within a segment, ** across). Default: the default branch.",
+          "examples": [
+            [
+              "main",
+              "release/*"
+            ]
+          ]
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only release when a changed file matches one of these globs.",
+          "examples": [
+            [
+              "infra/**",
+              "policies/**"
+            ]
+          ]
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "image"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$",
+          "description": "repository@sha256:<digest>"
+        }
+      }
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "Module name in the catalog (Modules page)."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "Exact version, e.g. 1.2.0."
+        }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "dir"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "dir": {
+          "$ref": "#/$defs/relpath"
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "description": "Workspaces applied before this one."
+        },
+        "variables": {
+          "$ref": "#/$defs/variables"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "terraform"
+          ]
+        },
+        {
+          "required": [
+            "run"
+          ]
+        }
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "terraform": {
+          "enum": [
+            "fmt",
+            "validate"
+          ],
+          "description": "terraform fmt -check or terraform validate, in every workspace."
+        },
+        "run": {
+          "type": "string",
+          "description": "Shell command run at the repository root without server credentials. The server must allow scripts (OPRELEASE_RUN_SCRIPTS=true)."
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Default 10m, at most 1h."
+        }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "OPA policies evaluated against the plans; each result is a signed attestation in the bundle.",
+      "properties": {
+        "dir": {
+          "$ref": "#/$defs/relpath",
+          "description": "Directory of .rego files. Default: policies."
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "category",
+              "query"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "not": {
+                  "const": "cost.budget"
+                }
+              },
+              "category": {
+                "enum": [
+                  "security",
+                  "network",
+                  "cost"
+                ]
+              },
+              "query": {
+                "type": "string",
+                "pattern": "^data\\.",
+                "examples": [
+                  "data.oprelease.network.deny"
+                ]
+              }
+            }
+          },
+          "allOf": [
+            {
+              "contains": {
+                "properties": {
+                  "category": {
+                    "const": "security"
+                  }
+                },
+                "required": [
+                  "category"
+                ]
+              }
+            },
+            {
+              "contains": {
+                "properties": {
+                  "category": {
+                    "const": "network"
+                  }
+                },
+                "required": [
+                  "category"
+                ]
+              }
+            }
+          ],
+          "description": "At least one security and one network rule (cost is covered by the built-in cost.budget gate)."
+        }
+      },
+      "required": [
+        "rules"
+      ]
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "monthlyLimit": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Fail when the estimated monthly cost after the change exceeds this."
+        },
+        "maxIncrease": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Fail when the change adds more than this per month."
+        },
+        "denyUnpriced": {
+          "type": "boolean",
+          "description": "Fail when a resource type has no known price."
+        }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "enum": [
+            "http",
+            "prometheus",
+            "localstack",
+            "s3_bucket",
+            "s3_object",
+            "sqs_queue",
+            "dynamodb_table"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "http: URL to GET; prometheus: server base URL."
+        },
+        "expectStatus": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string",
+          "description": "prometheus: instant query returning one value, e.g. an error rate."
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "queue": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "probes"
+      ],
+      "description": "Verification after apply. If the probes are not healthy for `consecutive` rounds within `window`, the release rolls back to the last known-good bundle automatically.",
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/duration",
+          "description": "Default 60s."
+        },
+        "interval": {
+          "$ref": "#/$defs/duration",
+          "description": "Default 2s."
+        },
+        "consecutive": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Healthy rounds in a row required. Default 3."
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Per probe. Default 5s."
+        },
+        "probes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/probe"
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variables": {
+          "$ref": "#/$defs/variables"
+        },
+        "cost": {
+          "$ref": "#/$defs/budget"
+        },
+        "probes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/probe"
+          },
+          "description": "Added to monitoring.probes in this environment."
+        }
+      }
+    }
+  }
+}

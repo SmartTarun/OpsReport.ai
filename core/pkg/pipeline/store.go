@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/preflight"
 )
@@ -20,12 +21,13 @@ type Status string
 const (
 	StatusQueued         Status = "queued"
 	StatusRunning        Status = "running"
-	StatusSucceeded      Status = "succeeded"       // applied and verified healthy; now known-good
-	StatusBlocked        Status = "blocked"         // policy denied or preflight not ready; nothing applied
-	StatusFailed         Status = "failed"          // error; see Reason
-	StatusRolledBack     Status = "rolled_back"     // apply or verification failed; known-good restored and healthy
-	StatusRollbackFailed Status = "rollback_failed" // needs a human
-	StatusIgnored        Status = "ignored"         // not a release branch, branch deletion, ...
+	StatusSucceeded      Status = "succeeded"         // applied and verified healthy; now known-good
+	StatusBlocked        Status = "blocked"           // policy denied or preflight not ready; nothing applied
+	StatusFailed         Status = "failed"            // error; see Reason
+	StatusRolledBack     Status = "rolled_back"       // apply or verification failed; known-good restored and healthy
+	StatusRollbackFailed Status = "rollback_failed"   // needs a human
+	StatusIgnored        Status = "ignored"           // not a release branch, branch deletion, ...
+	StatusAwaiting       Status = "awaiting_approval" // lifecycle deployment waits for signed approvals (no run yet)
 )
 
 // Terminal reports whether s is final.
@@ -76,12 +78,19 @@ type Run struct {
 	Commit       string                `json:"commit"`
 	Pusher       string                `json:"pusher"`
 	Installation int64                 `json:"installationId,omitempty"`
+	Source       string                `json:"source,omitempty"`       // "" (GitHub) | hosted
+	Environment  string                `json:"environment,omitempty"`  // lifecycle environment; "" without lifecycles
+	ReleaseID    string                `json:"releaseId,omitempty"`    // lifecycle release
+	DeploymentID string                `json:"deploymentId,omitempty"` // lifecycle deployment this run executes
 	Status       Status                `json:"status"`
 	Reason       string                `json:"reason,omitempty"`
 	CreatedAt    time.Time             `json:"createdAt"`
 	UpdatedAt    time.Time             `json:"updatedAt"`
 	BundleDigest string                `json:"bundleDigest,omitempty"`
+	ConfigRoots  map[string]string     `json:"configRootHashes,omitempty"` // logical workspace -> config root hash
 	Policies     []PolicySummary       `json:"policies,omitempty"`
+	Pipeline     string                `json:"pipeline,omitempty"` // .oprelease.yml, or "" for oprelease.json
+	Cost         *cost.Report          `json:"cost,omitempty"`
 	Preflight    *preflight.Report     `json:"preflight,omitempty"`
 	Applies      []ApplySummary        `json:"applies,omitempty"`
 	Verification *monitor.Verification `json:"verification,omitempty"`
@@ -92,6 +101,8 @@ type Run struct {
 // KnownGood is the last release of a repo that applied and verified healthy.
 type KnownGood struct {
 	Repo            string            `json:"repo"`
+	Environment     string            `json:"environment,omitempty"`
+	Source          string            `json:"source,omitempty"`
 	CloneURL        string            `json:"cloneUrl"`
 	Commit          string            `json:"commit"`
 	BundleDigest    string            `json:"bundleDigest"`
@@ -186,11 +197,19 @@ func (s *Store) List() []Run {
 	return out
 }
 
-// KnownGood returns the repo's known-good release.
-func (s *Store) KnownGood(repo string) (KnownGood, bool) {
+// kgKey is the known-good slot of a repo in an environment.
+func kgKey(repo, env string) string {
+	if env == "" {
+		return repo
+	}
+	return repo + "@" + env
+}
+
+// KnownGood returns the repo's known-good release in env ("" = no lifecycle).
+func (s *Store) KnownGood(repo, env string) (KnownGood, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k, ok := s.data.KnownGood[repo]
+	k, ok := s.data.KnownGood[kgKey(repo, env)]
 	if !ok {
 		return KnownGood{}, false
 	}
@@ -201,7 +220,7 @@ func (s *Store) KnownGood(repo string) (KnownGood, bool) {
 func (s *Store) SetKnownGood(k KnownGood) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data.KnownGood[k.Repo] = &k
+	s.data.KnownGood[kgKey(k.Repo, k.Environment)] = &k
 	return s.saveLocked()
 }
 
@@ -213,7 +232,9 @@ func (s *Store) AllKnownGood() []KnownGood {
 	for _, k := range s.data.KnownGood {
 		out = append(out, *k)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Repo < out[j].Repo })
+	sort.Slice(out, func(i, j int) bool {
+		return kgKey(out[i].Repo, out[i].Environment) < kgKey(out[j].Repo, out[j].Environment)
+	})
 	return out
 }
 
@@ -237,6 +258,16 @@ func (s *Store) create(r Run) (Run, bool, error) {
 		s.data.Deliveries[r.DeliveryID] = r.ID
 	}
 	return clone(&r), true, s.saveLocked()
+}
+
+// byDelivery returns the run created for a delivery id.
+func (s *Store) byDelivery(d string) (Run, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id, ok := s.data.Deliveries[d]; ok {
+		return clone(s.data.Runs[id]), true
+	}
+	return Run{}, false
 }
 
 // unfinished returns runs that were queued or running when the process died.
