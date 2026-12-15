@@ -23,9 +23,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
@@ -244,6 +246,21 @@ func run() error {
 		}
 		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
 	}
+	// FDE workspace: customer engagements, documents, business requirements
+	// and the engagement assistant on a local model (Ollama), so customer
+	// data never leaves the machine and there is no per-token cost.
+	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
+		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
+		if err != nil {
+			return err
+		}
+		opts.Engagements = es
+		as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: strings.TrimRight(baseURL, "/") + "/schema/oprelease.json"}
+		if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
+			as.LLM = assistant.Ollama{URL: env("OPRELEASE_AI_URL", "http://localhost:11434"), Model: m}
+		}
+		opts.Assistant = as
+	}
 	// Release graph: an embedded SQLite read model (no extra service to run,
 	// works air-gapped). The systems of record stay authoritative.
 	if env("OPRELEASE_GRAPH", "true") == "true" {
@@ -252,7 +269,7 @@ func run() error {
 			return err
 		}
 		defer g.Close()
-		syncer := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: opts.Repos, Keys: trust}}
+		syncer := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: opts.Repos, Keys: trust, Engagements: opts.Engagements}}
 		kick := make(chan struct{}, 1)
 		poke := func() {
 			select {
@@ -268,7 +285,7 @@ func run() error {
 			opts.Repos.OnPush = func(p gitserver.Push) { next(p); poke() }
 		}
 		go syncer.Run(ctx, 10*time.Second, kick, logger.Printf)
-		opts.Graph, opts.GraphSync = g, syncer
+		opts.Graph, opts.GraphSync, opts.Reindex = g, syncer, poke
 	}
 	srv := &http.Server{Addr: env("OPRELEASE_ADDR", ":8080"), ReadHeaderTimeout: 10 * time.Second,
 		Handler: server.Handler(opts)}

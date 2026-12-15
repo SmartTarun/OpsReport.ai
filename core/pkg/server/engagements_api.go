@@ -1,0 +1,454 @@
+package server
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+)
+
+func engCode(err error) int {
+	switch {
+	case errors.Is(err, engagements.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, engagements.ErrInvalid), errors.Is(err, engagements.ErrUnsupported):
+		return http.StatusBadRequest
+	case errors.Is(err, engagements.ErrState):
+		return http.StatusConflict
+	}
+	return gitCode(err)
+}
+
+// engagementCard is an engagement with the counts the FDE home shows.
+type engagementCard struct {
+	engagements.Engagement
+	DaysToGoLive     *int `json:"daysToGoLive,omitempty"`
+	Documents        int  `json:"documents"`
+	Requirements     int  `json:"requirements"`
+	SignedOff        int  `json:"signedOff"`
+	MustOpen         int  `json:"mustOpen"`
+	DraftDeliverable int  `json:"draftDeliverables"`
+	AwaitingApproval int  `json:"awaitingApproval"`
+}
+
+func (o Options) card(e engagements.Engagement, now time.Time) engagementCard {
+	es := o.Engagements
+	c := engagementCard{Engagement: e, Documents: len(es.Documents(e.ID))}
+	if t, err := time.Parse("2006-01-02", e.GoLive); err == nil {
+		d := int(t.Sub(now.Truncate(24*time.Hour)).Hours() / 24)
+		c.DaysToGoLive = &d
+	}
+	for _, r := range es.Requirements(e.ID) {
+		c.Requirements++
+		if r.Status == "signed-off" {
+			c.SignedOff++
+		}
+		if r.Priority == "must" && r.Status != "delivered" && r.Status != "signed-off" {
+			c.MustOpen++
+		}
+	}
+	for _, d := range es.Deliverables(e.ID) {
+		if d.Status == "draft" {
+			c.DraftDeliverable++
+		}
+	}
+	if o.Lifecycle != nil {
+		mine := map[string]bool{}
+		for _, r := range e.Repos {
+			mine[r] = true
+		}
+		c.AwaitingApproval = len(o.Lifecycle.Deployments(func(d lifecycle.Deployment) bool {
+			return d.Status == lifecycle.AwaitingApproval && mine[strings.TrimPrefix(d.Repo, gitserver.SourcePrefix)]
+		}))
+	}
+	return c
+}
+
+func (o Options) reindex() {
+	if o.Reindex != nil {
+		o.Reindex()
+	}
+}
+
+func validText(s string, n int) bool { return len(s) <= n && utf8.ValidString(s) }
+
+// registerEngagements serves the FDE workspace: customer engagements, their
+// documents and business requirements, the assistant, deliverables, the
+// evidence pack and the FDE home ("My day").
+func (o Options) registerEngagements(mux *http.ServeMux) {
+	es := o.Engagements
+	if es == nil {
+		return
+	}
+	a := o.Auth
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	fail := func(w http.ResponseWriter, err error) { writeJSON(w, engCode(err), errBody(err.Error())) }
+	now := time.Now
+	eng := func(w http.ResponseWriter, r *http.Request) (engagements.Engagement, bool) {
+		e, ok := es.Get(r.PathValue("id"))
+		if !ok {
+			writeJSON(w, http.StatusNotFound, errBody("no such engagement"))
+		}
+		return e, ok
+	}
+
+	api("GET /api/engagements", func(w http.ResponseWriter, r *http.Request) {
+		out := []engagementCard{}
+		for _, e := range es.List() {
+			out = append(out, o.card(e, now()))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+	api("POST /api/engagements", func(w http.ResponseWriter, r *http.Request) {
+		var in engagements.Engagement
+		if !decode(w, r, &in) {
+			return
+		}
+		e, err := es.Create(in, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusCreated, e)
+	})
+	api("GET /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, o.card(e, now()))
+		}
+	})
+	api("PUT /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var in engagements.Engagement
+		if !decode(w, r, &in) {
+			return
+		}
+		e, err := es.Update(r.PathValue("id"), in, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, e)
+	})
+
+	// Documents arrive as base64 inside JSON, so uploads keep the same CSRF
+	// protection as every other write.
+	api("GET /api/engagements/{id}/documents", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Documents(e.ID))
+		}
+	})
+	api("POST /api/engagements/{id}/documents", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name     string `json:"name"`
+			Category string `json:"category"`
+			Content  string `json:"contentBase64"`
+		}
+		if !decodeN(w, r, &in, engagements.MaxDocBytes*4/3+(64<<10)) {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(in.Content)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errBody("contentBase64 is not valid base64"))
+			return
+		}
+		d, err := es.AddDocument(r.PathValue("id"), in.Name, in.Category, raw, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusCreated, d)
+	})
+	api("GET /api/engagements/{id}/documents/{doc}/text", func(w http.ResponseWriter, r *http.Request) {
+		d, txt, err := es.DocumentText(r.PathValue("id"), r.PathValue("doc"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"document": d, "text": txt})
+	})
+	api("GET /api/engagements/{id}/documents/{doc}/file", func(w http.ResponseWriter, r *http.Request) {
+		d, raw, err := es.DocumentFile(r.PathValue("id"), r.PathValue("doc"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(d.Name))
+		_, _ = w.Write(raw)
+	})
+	api("GET /api/engagements/{id}/search", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Search(e.ID, r.URL.Query().Get("q"), 10))
+		}
+	})
+
+	api("GET /api/engagements/{id}/requirements", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Requirements(e.ID))
+		}
+	})
+	api("POST /api/engagements/{id}/requirements", func(w http.ResponseWriter, r *http.Request) {
+		var in engagements.Requirement
+		if !decode(w, r, &in) {
+			return
+		}
+		q, err := es.AddRequirement(r.PathValue("id"), in, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusCreated, q)
+	})
+	api("PUT /api/engagements/{id}/requirements/{rid}", func(w http.ResponseWriter, r *http.Request) {
+		var in engagements.Requirement
+		if !decode(w, r, &in) {
+			return
+		}
+		q, err := es.UpdateRequirement(r.PathValue("id"), r.PathValue("rid"), in, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, q)
+	})
+	type signIn struct {
+		Decision string `json:"decision"`
+		Comment  string `json:"comment"`
+	}
+	api("POST /api/engagements/{id}/requirements/{rid}/signoff", func(w http.ResponseWriter, r *http.Request) {
+		var in signIn
+		if !decode(w, r, &in) {
+			return
+		}
+		if !validText(in.Comment, 2000) {
+			writeJSON(w, http.StatusBadRequest, errBody("comment must be valid text up to 2000 bytes"))
+			return
+		}
+		q, err := es.SignOffRequirement(r.PathValue("id"), r.PathValue("rid"), login(r), in.Decision, in.Comment)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, q)
+	})
+
+	// Assistant.
+	as := o.Assistant
+	api("GET /api/assistant/status", func(w http.ResponseWriter, r *http.Request) {
+		if as == nil {
+			writeJSON(w, http.StatusOK, assistant.Status{Mode: "off"})
+			return
+		}
+		writeJSON(w, http.StatusOK, as.Status(r.Context()))
+	})
+	api("GET /api/engagements/{id}/chat", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Messages(e.ID, 200))
+		}
+	})
+	api("POST /api/engagements/{id}/chat", func(w http.ResponseWriter, r *http.Request) {
+		if as == nil {
+			writeJSON(w, http.StatusServiceUnavailable, errBody("the assistant is turned off"))
+			return
+		}
+		var in struct {
+			Question string `json:"question"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		m, err := as.Ask(r.Context(), r.PathValue("id"), login(r), in.Question)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if m.Deliverable != "" {
+			o.reindex()
+		}
+		writeJSON(w, http.StatusOK, m)
+	})
+
+	// Deliverables: drafted by the assistant, signed off by a person, then
+	// committed to a branch of the hosted repository for review.
+	api("GET /api/engagements/{id}/deliverables", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Deliverables(e.ID))
+		}
+	})
+	api("POST /api/engagements/{id}/deliverables", func(w http.ResponseWriter, r *http.Request) {
+		if as == nil {
+			writeJSON(w, http.StatusServiceUnavailable, errBody("the assistant is turned off"))
+			return
+		}
+		var in struct {
+			Kind string `json:"kind"`
+			Repo string `json:"repo"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		e, ok := eng(w, r)
+		if !ok {
+			return
+		}
+		var d engagements.Deliverable
+		var err error
+		switch in.Kind {
+		case "pipeline":
+			if in.Repo == "" && len(e.Repos) > 0 {
+				in.Repo = e.Repos[0]
+			}
+			d, err = as.DraftPipeline(r.Context(), e.ID, in.Repo, login(r))
+		case "golive-plan":
+			d, err = as.DraftGoLivePlan(r.Context(), e.ID, login(r))
+		default:
+			err = fmt.Errorf("%w: kind must be pipeline or golive-plan", engagements.ErrInvalid)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusCreated, d)
+	})
+	api("POST /api/engagements/{id}/deliverables/{did}/signoff", func(w http.ResponseWriter, r *http.Request) {
+		var in signIn
+		if !decode(w, r, &in) {
+			return
+		}
+		if !validText(in.Comment, 2000) {
+			writeJSON(w, http.StatusBadRequest, errBody("comment must be valid text up to 2000 bytes"))
+			return
+		}
+		d, err := es.SignOffDeliverable(r.PathValue("id"), r.PathValue("did"), login(r), in.Decision, in.Comment)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, d)
+	})
+	api("POST /api/engagements/{id}/deliverables/{did}/apply", func(w http.ResponseWriter, r *http.Request) {
+		e, ok := eng(w, r)
+		if !ok {
+			return
+		}
+		rp := o.Repos
+		if rp == nil {
+			writeJSON(w, http.StatusServiceUnavailable, errBody("built-in repositories are turned off"))
+			return
+		}
+		d, err := es.Apply(e.ID, r.PathValue("did"), login(r), func(d engagements.Deliverable) (string, string, error) {
+			full := d.Repo
+			if full == "" && len(e.Repos) > 0 {
+				full = e.Repos[0]
+			}
+			owner, name, ok := strings.Cut(full, "/")
+			if !ok {
+				return "", "", fmt.Errorf("%w: the engagement has no hosted repository", engagements.ErrInvalid)
+			}
+			repo, err := rp.Get(r.Context(), owner, name)
+			if err != nil {
+				return "", "", err
+			}
+			parent := ""
+			if bs, err := rp.Branches(r.Context(), owner, name); err == nil {
+				for _, b := range bs {
+					if b.Name == repo.DefaultBranch {
+						parent = b.Commit
+					}
+				}
+			}
+			branch := "assistant/" + d.ID
+			sha, err := rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: branch, Parent: parent, Author: login(r),
+				Message: fmt.Sprintf("%s\n\nDrafted by the Oprelease assistant (%s) for engagement %s and signed off by %s.\nContent digest: %s",
+					d.Title, d.GeneratedBy, e.ID, d.SignOff.By, d.Digest),
+				Writes: map[string]string{d.Path: d.Content}})
+			return branch, sha, err
+		})
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, d)
+	})
+
+	// Evidence pack: signed sign-offs re-verified, approvals of the
+	// engagement's deployments, and the audit trail.
+	api("GET /api/engagements/{id}/evidence", func(w http.ResponseWriter, r *http.Request) {
+		ev, err := es.Evidence(r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out := map[string]any{"evidence": ev, "deployments": []lifecycle.Deployment{}, "runs": []pipeline.PolicySummary{}}
+		mine := map[string]bool{}
+		for _, rp := range ev.Engagement.Repos {
+			mine[rp] = true
+		}
+		if o.Lifecycle != nil {
+			out["deployments"] = o.Lifecycle.Deployments(func(d lifecycle.Deployment) bool { return mine[strings.TrimPrefix(d.Repo, gitserver.SourcePrefix)] })
+		}
+		if o.Engine != nil {
+			type runEvidence struct {
+				ID, Environment, Commit, Status, BundleDigest string
+				Policies                                      []pipeline.PolicySummary
+			}
+			var runs []runEvidence
+			for _, rn := range o.Engine.Store().List() {
+				if mine[strings.TrimPrefix(rn.Repo, gitserver.SourcePrefix)] && rn.BundleDigest != "" {
+					runs = append(runs, runEvidence{rn.ID, rn.Environment, rn.Commit, string(rn.Status), rn.BundleDigest, rn.Policies})
+				}
+			}
+			sort.Slice(runs, func(i, j int) bool { return runs[i].ID > runs[j].ID })
+			out["runs"] = runs
+		}
+		if r.URL.Query().Get("download") == "1" {
+			w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote("evidence-"+ev.Engagement.ID+".json"))
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+
+	// FDE home: what needs me today.
+	api("GET /api/fde/today", func(w http.ResponseWriter, r *http.Request) {
+		cards := []engagementCard{}
+		for _, e := range es.List() {
+			cards = append(cards, o.card(e, now()))
+		}
+		out := map[string]any{"engagements": cards, "approvals": []lifecycle.InboxItem{}, "runs": []pipeline.Run{}}
+		if o.Lifecycle != nil {
+			out["approvals"] = o.Lifecycle.Inbox(login(r))
+		}
+		if o.Engine != nil {
+			runs := o.Engine.Store().List()
+			sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
+			if len(runs) > 6 {
+				runs = runs[:6]
+			}
+			out["runs"] = runs
+		}
+		if as != nil {
+			out["assistant"] = as.Status(r.Context())
+		} else {
+			out["assistant"] = assistant.Status{Mode: "off"}
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}

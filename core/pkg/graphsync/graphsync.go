@@ -22,6 +22,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/approval"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
@@ -34,7 +35,11 @@ type Sources struct {
 	Runs      *pipeline.Store
 	Repos     *gitserver.Server
 	Keys      dsse.Keyring // verifies approval signatures before they are indexed as valid
-	MaxLog    int          // commits per hosted repo (default 200)
+	// Engagements links customers, engagements, documents, business
+	// requirements and deliverables to the repositories and environments
+	// that deliver them.
+	Engagements *engagements.Service
+	MaxLog      int // commits per hosted repo (default 200)
 }
 
 // Syncer runs Sync passes, one at a time.
@@ -121,6 +126,9 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	}
 	if s.Src.Runs != nil {
 		s.runs(b)
+	}
+	if s.Src.Engagements != nil {
+		s.engagements(b)
 	}
 	return b.st, errors.Join(b.errs...)
 }

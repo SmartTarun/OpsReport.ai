@@ -35,6 +35,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
@@ -63,6 +65,10 @@ type Options struct {
 
 	Graph     *graph.Store      // release graph read model (nil = off)
 	GraphSync *graphsync.Syncer // indexer behind POST /api/graph/sync
+
+	Engagements *engagements.Service // FDE workspace: customer engagements (nil = off)
+	Assistant   *assistant.Assistant // engagement assistant (nil = off)
+	Reindex     func()               // asks the graph indexer for a pass (optional)
 }
 
 const maxWebhookBody = 25 << 20 // GitHub caps payloads at 25 MB
@@ -96,6 +102,7 @@ func Handler(o Options) http.Handler {
 	o.registerConsole(mux)
 	o.registerGraph(mux)
 	o.registerPipelines(mux)
+	o.registerEngagements(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }

@@ -6,9 +6,11 @@
 const TYPE_COLORS = {
   repository: "#3b5bdb", commit: "#5f3dc4", push: "#862e9c", release: "#0b7285", environment: "#2b8a3e",
   deployment: "#e67700", approval: "#c2255c", run: "#1864ab", bundle: "#495057", workspace: "#5c940d", person: "#868e96",
+  customer: "#d6336c", engagement: "#f08c00", document: "#1098ad", requirement: "#7048e8", deliverable: "#37b24d",
 };
 const typeIcon = (t) => ({ repository: "▣", commit: "●", push: "↑", release: "⬢", environment: "◆", deployment: "➜",
-  approval: "✓", run: "▶", bundle: "⬡", workspace: "▤", person: "☺" }[t] || "•");
+  approval: "✓", run: "▶", bundle: "⬡", workspace: "▤", person: "☺",
+  customer: "★", engagement: "◎", document: "▦", requirement: "!", deliverable: "✎" }[t] || "•");
 const exHref = (p) => "#/explorer?" + new URLSearchParams(p).toString();
 const lbl = (s) => (/^[0-9a-f]{40}$/.test(s || "") ? s.slice(0, 10) : s || "");
 const dot = (t) => h("span", { class: "tdot", style: `background:${TYPE_COLORS[t] || "#999"}` }, typeIcon(t));
@@ -22,7 +24,7 @@ async function viewExplorer(query) {
     h("a", { href: exHref({}), class: !q.get("type") && !q.get("id") ? "on" : "" }, h("span", { class: "grow" }, "Everything"), h("span", { class: "mute" }, total)),
     ...counts.map((c) => h("a", { href: exHref({ type: c.type }), class: q.get("type") === c.type && !q.get("id") ? "on" : "" },
       dot(c.type), h("span", { class: "grow" }, c.title), h("span", { class: "mute" }, c.n))));
-  const search = h("input", { type: "search", placeholder: "Search any object: repo, commit, release, environment, person…", value: q.get("q") || "", class: "grow" });
+  const search = h("input", { type: "search", placeholder: "Search any record: customer, engagement, requirement, repo, release, person…", value: q.get("q") || "", class: "grow" });
   const form = h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); location.hash = exHref({ ...(q.get("type") ? { type: q.get("type") } : {}), q: search.value }); } },
     search, h("button", { class: "primary" }, "Search"),
     h("button", { type: "button", onclick: async () => { const r = await api("/api/graph/sync", { method: "POST", body: {} }); toast(`Re-indexed: ${r.stats.applied} change(s)`); route(); } }, "Re-index"));
@@ -34,7 +36,7 @@ async function viewExplorer(query) {
   if (q.get("id")) body = await objectPanel(q.get("type"), q.get("id"), schema);
   else body = await resultsPanel(q);
   $main.className = "xwide";
-  $main.replaceChildren(h("div", { class: "xhead" }, h("h1", {}, "Explorer"), h("p", { class: "sub" }, "One connected model of everything Oprelease knows: follow any object to what it touches."), form, chain),
+  $main.replaceChildren(h("div", { class: "xhead" }, h("h1", {}, "Data explorer"), h("p", { class: "sub" }, "One connected model of every customer, engagement, requirement, release, approval and deployment: follow any record to what it touches."), form, chain),
     h("div", { class: "xlayout" }, h("aside", {}, types), h("section", { class: "xmain" }, body)));
 }
 
@@ -86,7 +88,10 @@ async function objectPanel(type, id, schema) {
 function inverse(l) {
   const map = { in_repo: "commits", authored_by: "authored", to_repo: "pushes", pushed: "pushed in", pushed_by: "pushed", of_commit: l.from.type === "release" ? "released in" : l.from.type === "run" ? "runs" : "bundles",
     of_repo: "releases", of_release: "deployments", into: "deployments", requested_by: "requested", executed_by: "executes", approves: "approvals",
-    signed_for: "signed", sealed: "sealed by", applied: "applied by", binds: "pinned by", in_env: "workspaces" };
+    signed_for: "signed", sealed: "sealed by", applied: "applied by", binds: "pinned by", in_env: "workspaces",
+    for_customer: "engagements", delivered_through: "engagements", deploys_to: "engagements", staffed_by: "engagements",
+    in_engagement: l.from.type + "s", from_document: "requirements", signed_off_by: "signed off", addresses: "deliverables",
+    targets: "deliverables", committed_as: "deliverable" };
   return map[l.rel] || l.rel;
 }
 

@@ -1,7 +1,12 @@
 # Oprelease.ai
 
-Pipeline governance where compliance is a cryptographic property of the release
-bundle, not a ticket in an external ITSM.
+**The workspace for Forward Deployed Engineers.** One place to run a customer
+engagement from discovery to go-live: the customer's documents and business
+requirements, an assistant that reads them on a local model, the
+infrastructure code and pipelines, signed deployments to every environment,
+and compliance evidence the customer's auditor accepts. Compliance is a
+cryptographic property of the release bundle, not a ticket in an external
+ITSM. Why FDEs: [docs/FDE.md](docs/FDE.md).
 
 ## Layout
 
@@ -50,6 +55,19 @@ monitoring with automatic rollback. A JSON Schema is served at
 `/schema/oprelease.json` for editor autocomplete, and the console's
 Pipelines tab validates the file and shows each stage. Reference:
 [docs/PIPELINE.md](docs/PIPELINE.md).
+
+## FDE workspace and engagement assistant
+
+Each customer engagement has its documents (PDF, Word, Markdown, CSV, YAML,
+Terraform), business requirements with signed customer sign-off, drafted
+deliverables, an engagement map and a compliance evidence pack. The assistant
+answers questions from those documents and the live delivery record with
+citations, and drafts a `.oprelease.yml` or a go-live plan from the
+requirements; drafts need a signed sign-off before they are committed to a
+review branch. It runs on a local Llama model through Ollama
+(`ollama pull llama3.1:8b`; `OPRELEASE_AI_URL`, `OPRELEASE_AI_MODEL`), so no
+customer data leaves the machine and there is no per-token cost; without a
+model it answers from search. Open `/console/` (My day).
 
 ## Release graph (Explorer)
 
