@@ -247,7 +247,8 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent"} {
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode",
+		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {
 			t.Fatalf("%s: %v %d", p, err, res.StatusCode)
@@ -258,5 +259,42 @@ func TestConsole_UIServed(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("%s missing %q", p, want)
 		}
+	}
+}
+
+func TestConsole_WebEditorCommitStartsRelease(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	c := setupConsole(t)
+	c.call("tarun", "POST", "/api/repos", map[string]string{"Name": "infra"}, nil)
+	var res map[string]string
+	if code := c.call("tarun", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "message": "Add main.tf",
+		"writes": map[string]string{"main.tf": "# hi\n"}}, &res); code != 201 || len(res["sha"]) != 40 {
+		t.Fatalf("%d %v", code, res)
+	}
+	first := res["sha"]
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "parent": first, "message": "edit",
+		"writes": map[string]string{"main.tf": "# v2\n"}}, &res); code != 201 {
+		t.Fatalf("%d %v", code, res)
+	}
+	// A stale editor (still on the first commit) gets 409, not a lost update.
+	if code := c.call("bob", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "parent": first, "message": "stale",
+		"writes": map[string]string{"main.tf": "# v3\n"}}, &res); code != 409 {
+		t.Fatalf("stale commit: %d %v", code, res)
+	}
+	rels := c.lc.Releases()
+	if len(rels) != 2 || rels[0].Pusher != "alice" || rels[0].Source != "hosted" {
+		t.Fatalf("web commits did not start releases: %+v", rels)
+	}
+	var detail gitserver.CommitDetail
+	c.call("bob", "GET", "/api/repos/tarun/infra/commits/"+rels[0].Commit, nil, &detail)
+	if detail.Parent != first || len(detail.Files) != 1 || detail.Files[0].Status != "modified" {
+		t.Fatalf("%+v", detail)
+	}
+	var pushes []gitserver.PushRecord
+	c.call("bob", "GET", "/api/repos/tarun/infra/pushes", nil, &pushes)
+	if len(pushes) != 2 || pushes[0].Via != "web editor" {
+		t.Fatalf("%+v", pushes)
 	}
 }

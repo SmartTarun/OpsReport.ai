@@ -48,12 +48,12 @@ func validName(s string) bool {
 
 // Push is one ref updated by a push.
 type Push struct {
-	Repo    string // owner/name
-	Ref     string // refs/heads/main
-	Before  string // zero sha for a new ref
-	After   string // zero sha for a deletion
-	Pusher  string
-	Deleted bool
+	Repo    string `json:"repo"`   // owner/name
+	Ref     string `json:"ref"`    // refs/heads/main
+	Before  string `json:"before"` // zero sha for a new ref
+	After   string `json:"after"`  // zero sha for a deletion
+	Pusher  string `json:"pusher"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 // ZeroSHA marks a missing ref.
@@ -434,10 +434,8 @@ func (s *Server) Handler(auth Authorize, backend string) (http.Handler, error) {
 		h.ServeHTTP(w, r)
 		after, _ := s.refs(context.WithoutCancel(r.Context()), p)
 		mu.Unlock()
-		if s.OnPush != nil {
-			for _, ev := range diff(full, user, before, after) {
-				s.OnPush(ev)
-			}
+		for _, ev := range diff(full, user, before, after) {
+			s.notify(p, ev, "git push")
 		}
 	}), nil
 }

@@ -35,6 +35,47 @@ pre{background:#0f1420;color:#d6deeb;padding:12px;border-radius:8px;overflow:aut
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#141a26;color:#fff;padding:10px 16px;border-radius:8px;display:none}
 .secret{background:#fff8db;border:1px solid #f0d36e;padding:10px;border-radius:8px;word-break:break-all}
 @media(max-width:700px){header{gap:10px;padding:0 12px}.who{display:none}main{padding:16px 12px}}
+
+/* code view */
+main.wide{max-width:none;padding:0}
+.rlayout{display:flex;min-height:calc(100vh - 52px)}
+.rnav{width:210px;flex:none;background:#fff;border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.rnav-title{padding:4px 10px 12px;display:flex;flex-direction:column}
+.rnav a,.rnav .soon{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:6px;color:var(--ink);text-decoration:none}
+.rnav a.on{background:#e8edfb;color:var(--brand);font-weight:600}.rnav a:hover{background:#f0f2f6}
+.rnav .ico{width:16px;text-align:center;color:var(--mute)}.rnav .soon{color:#9aa4b2;font-size:13px}
+.rnav-sep{margin:14px 10px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute)}
+.rbody{flex:1;min-width:0;padding:16px}
+.codewrap{display:flex;flex-direction:column;height:calc(100vh - 52px - 32px);background:#1e1e1e;border-radius:10px;overflow:hidden;border:1px solid #2b2b2b}
+.ctool{display:flex;gap:10px;align-items:center;padding:8px 10px;background:#252526;color:#ccc;border-bottom:1px solid #333}
+.ctool select{background:#3c3c3c;color:#eee;border-color:#555}.ctool code{color:#9cdcfe}
+.codemain{display:flex;flex:1;min-height:0}
+.explorer{width:250px;flex:none;background:#252526;color:#ccc;overflow:auto;font-size:13px;border-right:1px solid #333}
+.exhead{white-space:nowrap;display:flex;justify-content:space-between;align-items:center;padding:8px 10px;font-size:11px;letter-spacing:.8px;color:#bbb}
+button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}button.icon:hover{color:#fff}
+.trow{padding:3px 8px;cursor:pointer;white-space:nowrap;display:flex;gap:6px;align-items:center}
+.trow:hover{background:#2a2d2e}.trow.on{background:#37373d;color:#fff}.trow.mod{color:#e2c08d}.trow.del{color:#c74e39;text-decoration:line-through}
+.caret{width:10px;color:#aaa}.flag{margin-left:auto;font-size:11px;font-weight:700}
+.fico{font-size:9px;color:#6a9955}.fico.hcl{color:#844fba}.fico.yaml{color:#cb171e}.fico.markdown{color:#519aba}.fico.go{color:#00add8}.fico.javascript{color:#cbcb41}.fico.python{color:#3572a5}.fico.shell{color:#89e051}
+.newfile{margin:4px 8px;width:calc(100% - 16px);background:#3c3c3c;color:#fff;border-color:#007acc}
+.edcol{flex:1;min-width:0;display:flex;flex-direction:column}
+.tabs{display:flex;background:#252526;overflow-x:auto;min-height:35px}
+.tab{display:flex;gap:6px;align-items:center;padding:0 12px;height:35px;color:#999;background:#2d2d2d;border-right:1px solid #252526;cursor:pointer;font-size:13px;white-space:nowrap}
+.tab.on{background:#1e1e1e;color:#fff;border-top:1px solid #007acc}.tab.hint{background:none;cursor:default}
+.tab .x{opacity:.5;padding:0 2px}.tab .x:hover{opacity:1}.tab .dot{color:#ddd;font-size:10px}
+.editor{flex:1;min-height:0}
+.statusbar{display:flex;gap:16px;align-items:center;padding:0 10px;height:24px;background:#007acc;color:#fff;font-size:12px}
+.overlay{position:fixed;inset:0;background:rgba(10,14,22,.55);display:flex;align-items:center;justify-content:center;z-index:5}
+.panel{background:#fff;border-radius:12px;padding:16px;width:min(1100px,96vw);max-height:92vh;display:flex;flex-direction:column;gap:10px}
+.panelgrid{display:grid;grid-template-columns:260px 1fr;gap:10px;min-height:0}
+.chglist{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:52vh;font-size:13px}
+.chg{padding:6px 10px;cursor:pointer;display:flex;gap:8px;border-bottom:1px solid var(--line);word-break:break-all}.chg.on{background:#e8edfb}
+.flag.M,.flag.R{color:#a05a00}.flag.U,.flag.A{color:var(--ok)}.flag.D{color:var(--bad)}
+.diffbox{height:52vh;border:1px solid #333;border-radius:8px;overflow:hidden}.diffbox.tall{height:64vh}
+.cmsg{width:100%;resize:vertical}
+@media(max-width:800px){.rlayout{flex-direction:column}.rnav{width:auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}
+.rnav-title,.rnav-sep,.rnav .soon{display:none}.explorer{width:118px;font-size:12px}
+.ctool .small{display:none}.statusbar span:nth-child(n+3):not(:nth-last-child(2)){display:none}.statusbar{white-space:nowrap}.panelgrid{grid-template-columns:1fr}.rbody{padding:8px}.codewrap{height:calc(100vh - 52px - 70px)}}
 </style>
 </head>
 <body>
@@ -42,5 +83,6 @@ pre{background:#0f1420;color:#d6deeb;padding:12px;border-radius:8px;overflow:aut
 <main id="main"><p class="empty">Loading…</p></main>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
+<script src="code.js"></script>
 </body>
 </html>
