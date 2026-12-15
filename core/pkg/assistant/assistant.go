@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 )
 
@@ -40,12 +41,16 @@ type Status struct {
 // Status reports whether a local model is answering.
 func (a *Assistant) Status(ctx context.Context) Status {
 	if a.LLM == nil {
-		return Status{Mode: "offline", Detail: "no local model configured; answers come from search and live data"}
+		return Status{Mode: "offline", Detail: "no model configured; answers come from search and live data"}
 	}
 	if err := a.LLM.Ready(ctx); err != nil {
 		return Status{Mode: "offline", Model: a.LLM.Name(), Detail: err.Error()}
 	}
-	return Status{Mode: "model", Model: a.LLM.Name(), Detail: "running locally through Ollama; no data leaves this machine"}
+	detail := "model is ready"
+	if d, ok := a.LLM.(llm.Describer); ok {
+		detail = d.Describe()
+	}
+	return Status{Mode: "model", Model: a.LLM.Name(), Detail: detail}
 }
 
 const systemPrompt = `You are the Oprelease engagement assistant for a Forward Deployed Engineer (FDE).
