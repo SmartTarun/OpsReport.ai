@@ -66,7 +66,9 @@ from `examples/localstack-app`. Steps:
    `gh webhook forward --repo OWNER/REPO --events push --url http://localhost:8080/webhooks/github --secret "$GITHUB_WEBHOOK_SECRET"`.
 5. The app repository needs `oprelease.json`, `oprelease.health.json`, an OPA
    policy directory and Terraform root modules that accept `var.aws_endpoint`
-   (copy `examples/localstack-app`). Push to `main`.
+   (copy `examples/localstack-app`), with `.terraform.lock.hcl` committed:
+   init runs with `-lockfile=readonly` so a commit always has one config root
+   hash. Push to `main`.
 
 | Variable | Meaning |
 |---|---|

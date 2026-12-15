@@ -146,7 +146,11 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 		if err := e.backendConfig(bcfg, w.Name); err != nil {
 			return nil, err
 		}
-		if _, err := e.tf(ctx, w.Dir, "init", "-input=false", "-no-color", "-reconfigure", "-backend-config="+bcfg); err != nil {
+		// -lockfile=readonly: the committed .terraform.lock.hcl is authoritative.
+		// Otherwise init may add provider hashes (e.g. registry zh: hashes vs a
+		// plugin-cache install), which changes the config root hash of the same
+		// commit and would make a known-good rollback unprovable.
+		if _, err := e.tf(ctx, w.Dir, "init", "-input=false", "-no-color", "-reconfigure", "-lockfile=readonly", "-backend-config="+bcfg); err != nil {
 			return nil, err
 		}
 		e.step(runID, label+"terraform.init", "ok", w.Name)
