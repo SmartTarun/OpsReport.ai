@@ -265,11 +265,22 @@ func TestKeepAliveRenewsAndSignalsLoss(t *testing.T) {
 	}
 
 	// Simulate an operator/other process stealing the key (fencing token changes).
-	stolen := ka.Current()
-	stolen.Holder, stolen.Token, stolen.Version = "intruder", stolen.Token+1, stolen.Version+1
-	cur := ka.Current()
-	if ok, err := s.CompareAndSwap(ctx, "k", cur.Version, stolen); err != nil || !ok {
-		t.Fatalf("steal failed: %v %v", ok, err)
+	// The heartbeat can renew between our read and our CAS, so retry on a lost
+	// race instead of assuming the version we read is still current.
+	stole := false
+	for i := 0; i < 50 && !stole; i++ {
+		cur, _, err := s.Get(ctx, "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := cur
+		next.Holder, next.Token, next.Version = "intruder", cur.Token+1, cur.Version+1
+		if stole, err = s.CompareAndSwap(ctx, "k", cur.Version, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !stole {
+		t.Fatal("steal never won the CAS race against the heartbeat")
 	}
 	select {
 	case <-ka.Context().Done():

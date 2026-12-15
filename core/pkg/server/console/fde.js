@@ -1,0 +1,307 @@
+// FDE workspace: the Forward Deployed Engineer's day. Customer engagements
+// with their documents, business requirements, the engagement assistant
+// (local model), drafted deliverables with signed sign-off, the engagement
+// map from the data layer, and the compliance evidence pack.
+// Uses h(), api(), toast(), page(), short(), when(), chip() from app.js and
+// lineageSVG() from explorer.js. Values go through textContent only.
+"use strict";
+
+const STAGES = ["discovery", "build", "go-live", "hypercare", "closed"];
+const DOC_CATS = [["sow", "Statement of work"], ["requirements", "Requirements"], ["architecture", "Architecture"], ["meeting-notes", "Meeting notes"], ["runbook", "Runbook"], ["other", "Other"]];
+const REQ_STATUS = ["proposed", "agreed", "in-progress", "delivered"];
+const engHref = (id, tab) => `#/engagements/${encodeURIComponent(id)}${tab ? "/" + tab : ""}`;
+const stageChip = (s) => h("span", { class: "chip st-" + s }, s);
+const golive = (c) => c.daysToGoLive == null ? h("span", { class: "mute small" }, "no go-live date")
+  : h("span", { class: "chip " + (c.daysToGoLive < 0 ? "" : c.daysToGoLive <= 14 ? "failed" : c.daysToGoLive <= 45 ? "queued" : "succeeded") },
+    c.daysToGoLive < 0 ? "live" : c.daysToGoLive === 0 ? "go-live today" : `go-live in ${c.daysToGoLive} days`);
+function progress(done, total) {
+  const pct = total ? Math.round((100 * done) / total) : 0;
+  return h("div", { class: "prog", title: `${done} of ${total} signed off` }, h("div", { class: "progbar", style: `width:${pct}%` }));
+}
+function kpi(n, label, href) { return h(href ? "a" : "div", { class: "kpibox", href }, h("div", { class: "kpin" }, n), h("div", { class: "kpil" }, label)); }
+function aiBadge(st) {
+  if (!st || st.mode === "off") return h("span", { class: "chip" }, "assistant off");
+  return h("span", { class: "chip " + (st.mode === "model" ? "succeeded" : "queued"), title: st.detail || "" },
+    st.mode === "model" ? `${st.model} · local` : "offline mode");
+}
+
+// ---------- My day ----------
+async function viewHome() {
+  if (!features.engagements) return viewEnvironments();
+  const t = await api("/api/fde/today");
+  t.engagements ||= []; t.approvals ||= []; t.runs ||= [];
+  const active = t.engagements.filter((e) => e.stage !== "closed");
+  const soon = active.filter((e) => e.daysToGoLive != null && e.daysToGoLive >= 0 && e.daysToGoLive <= 30);
+  const mine = t.approvals.filter((a) => a.canDecide);
+  const drafts = active.reduce((n, e) => n + e.draftDeliverables, 0);
+  const hour = new Date().getHours();
+  const todo = [
+    ...mine.map((a) => h("a", { class: "todo", href: "#/approvals" }, h("span", { class: "chip awaiting_approval" }, "sign-off"),
+      h("span", { class: "grow" }, `Approve ${a.release.repo.replace(/^hosted:/, "")} @ ${short(a.release.commit, 7)} into ${a.deployment.environment}`))),
+    ...active.filter((e) => e.draftDeliverables).map((e) => h("a", { class: "todo", href: engHref(e.id, "deliverables") }, h("span", { class: "chip queued" }, "review"),
+      h("span", { class: "grow" }, `${e.draftDeliverables} draft deliverable${e.draftDeliverables > 1 ? "s" : ""} for ${e.customer}`))),
+    ...active.filter((e) => e.mustOpen).map((e) => h("a", { class: "todo", href: engHref(e.id, "requirements") }, h("span", { class: "chip" }, "deliver"),
+      h("span", { class: "grow" }, `${e.mustOpen} must-have requirement${e.mustOpen > 1 ? "s" : ""} open for ${e.customer}`))),
+  ];
+  const cards = active.map((e) => h("a", { class: "card ecard", href: engHref(e.id) },
+    h("div", { class: "row" }, h("div", { class: "grow" }, h("div", { class: "small mute" }, e.customer), h("b", {}, e.name)), stageChip(e.stage)),
+    h("div", { class: "row small", style: "margin-top:8px" }, golive(e), h("span", { class: "mute" }, `${e.documents} docs`),
+      h("span", { class: "mute" }, `${e.signedOff}/${e.requirements} requirements signed off`)),
+    progress(e.signedOff, e.requirements)));
+  const runs = t.runs.map((r) => h("tr", {}, h("td", {}, r.repo.replace(/^hosted:/, "")), h("td", {}, r.environment || "–"),
+    h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)), h("td", { class: "small mute", style: "white-space:nowrap" }, new Date(r.createdAt).toLocaleDateString())));
+  page(`Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, ${me}`, "Your customer engagements, what is waiting on you, and what shipped.",
+    h("div", { class: "kpis" }, kpi(active.length, "active engagements", "#/engagements"), kpi(soon.length, "go-lives in 30 days"),
+      kpi(mine.length, "sign-offs waiting for you", "#/approvals"), kpi(drafts, "drafts to review")),
+    h("div", { class: "homegrid" },
+      h("div", {}, h("div", { class: "row", style: "margin-bottom:8px" }, h("b", { class: "grow" }, "Engagements by go-live"),
+        h("a", { class: "btn", href: "#/engagements?new=1" }, "+ New engagement")),
+        cards.length ? cards : h("div", { class: "card empty" }, "No engagements yet. Create one for your first customer.")),
+      h("div", {},
+        h("div", { class: "card" }, h("b", {}, "Waiting on you"), todo.length ? h("div", { class: "todos" }, todo) : h("div", { class: "mute small", style: "margin-top:6px" }, "Nothing. Nice.")),
+        h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(t.assistant)),
+          h("p", { class: "small mute" }, "Reads your customer documents, requirements and live delivery data. Runs on a local Llama model through Ollama: no data leaves this machine and there is no per-token cost."),
+          ...active.filter((e) => e.documents).slice(0, 2).map((e) => h("a", { class: "btn", style: "margin-right:6px", href: engHref(e.id, "assistant") }, `Ask about ${e.customer}`))),
+        h("div", { class: "card" }, h("b", {}, "Latest deployments"), runs.length ? h("table", {}, ...runs) : h("div", { class: "mute small" }, "No deployments yet.")))));
+}
+
+// ---------- Engagements ----------
+async function viewEngagements(query) {
+  const q = new URLSearchParams(query || "");
+  const list = await api("/api/engagements");
+  const f = { name: h("input", { placeholder: "Payments platform", required: true }), customer: h("input", { placeholder: "Acme Bank", required: true }),
+    golive: h("input", { type: "date" }), repos: h("input", { placeholder: "owner/repo, owner/repo" }), envs: h("input", { value: "dev, qa, prod" }),
+    summary: h("textarea", { rows: 2, placeholder: "What the customer is buying, in one or two sentences" }) };
+  const split = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
+  const form = h("form", { class: "card formgrid", style: q.get("new") ? "" : "display:none", onsubmit: async (ev) => {
+    ev.preventDefault();
+    try {
+      const e = await api("/api/engagements", { method: "POST", body: { name: f.name.value, customer: f.customer.value, goLive: f.golive.value,
+        repos: split(f.repos.value), environments: split(f.envs.value), summary: f.summary.value } });
+      location.hash = engHref(e.id);
+    } catch (err) { toast(err.message); }
+  } }, h("label", {}, "Customer", f.customer), h("label", {}, "Engagement", f.name), h("label", {}, "Go-live date", f.golive),
+    h("label", {}, "Repositories", f.repos), h("label", {}, "Environments", f.envs), h("label", { class: "span2" }, "Summary", f.summary),
+    h("div", {}, h("button", { class: "primary" }, "Create engagement")));
+  const rows = list.map((e) => h("tr", {}, h("td", {}, h("a", { href: engHref(e.id) }, e.name), h("div", { class: "small mute" }, e.customer)),
+    h("td", {}, stageChip(e.stage)), h("td", {}, golive(e), h("div", { class: "small mute" }, e.goLive || "")),
+    h("td", { style: "min-width:140px" }, h("div", { class: "small" }, `${e.signedOff}/${e.requirements} signed off`), progress(e.signedOff, e.requirements)),
+    h("td", { class: "small" }, (e.repos || []).join(", ") || "–"), h("td", { class: "small mute" }, (e.team || []).join(", "))));
+  page("Engagements", "One workspace per customer engagement: documents, business requirements, deliverables, deployments and evidence.",
+    h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "primary", onclick: () => { form.style.display = ""; f.customer.focus(); } }, "+ New engagement")),
+    form, h("div", { class: "card" }, list.length ? h("table", {}, h("tr", {}, ...["Engagement", "Stage", "Go-live", "Requirements", "Repositories", "Team"].map((x) => h("th", {}, x))), ...rows)
+      : h("div", { class: "empty" }, "No engagements yet.")));
+}
+
+const TABS = [["overview", "Overview"], ["documents", "Documents"], ["requirements", "Business requirements"], ["assistant", "Assistant"],
+  ["deliverables", "Deliverables"], ["map", "Engagement map"], ["evidence", "Compliance evidence"]];
+
+async function viewEngagement(id, tab) {
+  tab = tab || "overview";
+  const e = await api(`/api/engagements/${encodeURIComponent(id)}`);
+  const body = h("div", {});
+  const stage = h("select", { onchange: async () => {
+    try { await api(`/api/engagements/${e.id}`, { method: "PUT", body: { ...strip(e), stage: stage.value } }); toast("Stage updated"); route(); } catch (err) { toast(err.message); }
+  } }, ...STAGES.map((s) => h("option", { value: s, selected: s === e.stage }, s)));
+  $main.replaceChildren(
+    h("div", { class: "small mute" }, h("a", { href: "#/engagements" }, "Engagements"), " / ", e.customer),
+    h("div", { class: "row", style: "margin:2px 0 4px" }, h("h1", { class: "grow", style: "margin:0" }, e.name), golive(e), h("label", { class: "small mute" }, "Stage ", stage)),
+    h("p", { class: "sub" }, e.summary || `Customer: ${e.customer}`),
+    h("div", { class: "etabs" }, ...TABS.map(([k, label]) => h("a", { href: engHref(e.id, k), class: tab === k ? "on" : "" }, label))), body);
+  const views = { overview: tabOverview, documents: tabDocuments, requirements: tabRequirements, assistant: tabAssistant, deliverables: tabDeliverables, map: tabMap, evidence: tabEvidence };
+  await (views[tab] || tabOverview)(body, e);
+}
+const strip = (e) => ({ name: e.name, customer: e.customer, summary: e.summary, stage: e.stage, goLive: e.goLive, repos: e.repos, environments: e.environments, team: e.team });
+
+async function tabOverview(body, e) {
+  const ov = (features.lifecycles ? await api("/api/overview") : []) || [];
+  const mine = ov.filter((r) => e.repos.includes(r.repo.replace(/^hosted:/, "")));
+  body.append(h("div", { class: "kpis" }, kpi(e.documents, "documents", engHref(e.id, "documents")), kpi(`${e.signedOff}/${e.requirements}`, "requirements signed off", engHref(e.id, "requirements")),
+    kpi(e.mustOpen, "must-haves still open", engHref(e.id, "requirements")), kpi(e.awaitingApproval, "deployments awaiting sign-off", "#/approvals"),
+    kpi(e.draftDeliverables, "drafts to review", engHref(e.id, "deliverables"))),
+  h("div", { class: "homegrid" },
+    h("div", { class: "card" }, h("b", {}, "Delivery: what is live where"),
+      mine.length ? mine.map((r) => h("div", { style: "margin-top:10px" }, h("div", { class: "small mute" }, r.repo.replace(/^hosted:/, "")),
+        h("div", { class: "lane" }, r.environments.map((es) => h("div", { class: "env" }, h("h3", {}, es.environment),
+          es.current ? h("div", {}, h("span", { class: "mono" }, short(es.current.commit, 7)), " ", chip("succeeded")) : h("div", { class: "mute small" }, "not yet"),
+          es.latest && (!es.current || es.latest.id !== es.current.id) ? h("div", { class: "small" }, "next: ", chip(es.latest.status)) : null)))))
+        : h("p", { class: "mute small" }, "No deployments yet for this engagement's repositories.")),
+    h("div", { class: "card" }, h("b", {}, "Engagement"),
+      h("table", { class: "props" }, ...[["Customer", e.customer], ["Go-live", e.goLive || "not set"], ["Repositories", (e.repos || []).join(", ") || "none"],
+        ["Environments", (e.environments || []).join(" → ")], ["Team", (e.team || []).join(", ")], ["Created", when(e.createdAt) + " by " + e.createdBy]]
+        .map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v)))),
+      ...(e.repos || []).map((r) => h("a", { class: "btn", style: "margin:8px 6px 0 0", href: `#/repos/${r}` }, "Open " + r)))));
+}
+
+async function tabDocuments(body, e) {
+  const docs = await api(`/api/engagements/${e.id}/documents`);
+  const file = h("input", { type: "file", multiple: true, accept: ".pdf,.docx,.md,.txt,.csv,.json,.yaml,.yml,.tf,.hcl,.rego,.sql,.log,.xml,.html" });
+  const cat = h("select", {}, ...DOC_CATS.map(([k, l]) => h("option", { value: k }, l)));
+  const viewer = h("div", {});
+  const upload = async () => {
+    for (const f of file.files) {
+      const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); });
+      try { await api(`/api/engagements/${e.id}/documents`, { method: "POST", body: { name: f.name, category: cat.value, contentBase64: b64 } }); toast("Uploaded " + f.name); }
+      catch (err) { toast(f.name + ": " + err.message); }
+    }
+    route();
+  };
+  const search = h("input", { type: "search", placeholder: "Search documents and requirements…", class: "grow" });
+  const results = h("div", {});
+  const rows = docs.map((d) => h("tr", {}, h("td", {}, h("a", { href: "#", onclick: async (ev) => {
+    ev.preventDefault();
+    const t = await api(`/api/engagements/${e.id}/documents/${d.id}/text`);
+    viewer.replaceChildren(h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, d.name),
+      h("a", { class: "btn", href: `/api/engagements/${e.id}/documents/${d.id}/file` }, "Download original")), h("pre", { class: "doctext" }, t.text)));
+    viewer.scrollIntoView({ behavior: "smooth" });
+  } }, d.name)), h("td", {}, (DOC_CATS.find((c) => c[0] === d.category) || [0, d.category])[1]),
+    h("td", { class: "small" }, `${Math.ceil(d.size / 1024)} KB · ${d.chars.toLocaleString()} chars`), h("td", { class: "small mute" }, `${d.uploadedBy} · ${when(d.uploadedAt)}`),
+    h("td", {}, h("code", { class: "mute", title: d.digest }, short(d.digest, 10)))));
+  body.append(h("div", { class: "card row" }, h("b", {}, "Upload"), file, cat, h("button", { class: "primary", onclick: upload }, "Upload"),
+    h("span", { class: "small mute" }, "PDF, Word, Markdown, text, CSV, YAML, Terraform, up to 10 MB. Text is extracted on this server for search and the assistant.")),
+  h("form", { class: "card row", onsubmit: async (ev) => {
+    ev.preventDefault();
+    const hits = await api(`/api/engagements/${e.id}/search?q=${encodeURIComponent(search.value)}`);
+    results.replaceChildren(...(hits.length ? hits.map((x) => h("div", { class: "hit" }, h("b", {}, x.title), h("div", { class: "small" }, x.text.slice(0, 320))))
+      : [h("div", { class: "mute small" }, "No match.")]));
+  } }, search, h("button", {}, "Search"), results),
+  h("div", { class: "card" }, docs.length ? h("table", {}, h("tr", {}, ...["Document", "Category", "Size", "Uploaded", "Digest"].map((x) => h("th", {}, x))), ...rows)
+    : h("div", { class: "empty" }, "No documents yet. Upload the SOW, business requirements and discovery notes.")), viewer);
+}
+
+async function tabRequirements(body, e) {
+  const reqs = await api(`/api/engagements/${e.id}/requirements`);
+  const f = { title: h("input", { placeholder: "e.g. Card payments stay available during the cut-over", required: true }), detail: h("textarea", { rows: 2, placeholder: "Business context" }),
+    priority: h("select", {}, ...["must", "should", "could"].map((p) => h("option", { value: p }, p))), acc: h("textarea", { rows: 2, placeholder: "Acceptance criteria, one per line" }) };
+  const signoff = async (r, decision) => {
+    const comment = decision === "reject" ? prompt("Why is it rejected?") || "" : "";
+    try { await api(`/api/engagements/${e.id}/requirements/${r.id}/signoff`, { method: "POST", body: { decision, comment } }); toast(decision === "approve" ? "Signed off" : "Sent back"); route(); }
+    catch (err) { toast(err.message); }
+  };
+  const rows = reqs.map((r) => {
+    const st = h("select", { disabled: r.status === "signed-off", onchange: async () => {
+      try { await api(`/api/engagements/${e.id}/requirements/${r.id}`, { method: "PUT", body: { ...r, status: st.value } }); route(); } catch (err) { toast(err.message); }
+    } }, ...[...REQ_STATUS, ...(r.status === "signed-off" ? ["signed-off"] : [])].map((s) => h("option", { value: s, selected: s === r.status }, s)));
+    return h("tr", {}, h("td", { class: "mono small mute" }, r.id), h("td", {}, h("b", {}, r.title), r.detail ? h("div", { class: "small" }, r.detail) : null,
+      (r.acceptance || []).length ? h("ul", { class: "acc" }, ...r.acceptance.map((a) => h("li", {}, a))) : null),
+    h("td", {}, h("span", { class: "chip pri-" + r.priority }, r.priority)), h("td", {}, st),
+    h("td", {}, r.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${r.signOff.decision} by ${r.signOff.by}`, h("div", { class: "mute" }, when(r.signOff.at)))
+      : r.status === "delivered" ? h("div", { class: "row" }, h("button", { class: "primary", onclick: () => signoff(r, "approve") }, "Sign off"), h("button", { class: "danger", onclick: () => signoff(r, "reject") }, "Reject"))
+      : h("span", { class: "mute small" }, "after delivery")));
+  });
+  body.append(h("form", { class: "card formgrid", onsubmit: async (ev) => {
+    ev.preventDefault();
+    try { await api(`/api/engagements/${e.id}/requirements`, { method: "POST", body: { title: f.title.value, detail: f.detail.value, priority: f.priority.value,
+      acceptance: f.acc.value.split("\n").map((x) => x.trim()).filter(Boolean) } }); route(); } catch (err) { toast(err.message); }
+  } }, h("label", { class: "span2" }, "Business requirement", f.title), h("label", {}, "Priority", f.priority), h("label", { class: "span2" }, "Detail", f.detail),
+    h("label", { class: "span2" }, "Acceptance criteria", f.acc), h("div", {}, h("button", { class: "primary" }, "Add requirement"))),
+  h("div", { class: "card" }, h("p", { class: "small mute", style: "margin-top:0" }, "Sign-off is signed (Ed25519) over the exact wording. Changing the wording voids it and asks for a new sign-off."),
+    reqs.length ? h("table", {}, h("tr", {}, ...["Id", "Requirement", "Priority", "Status", "Customer sign-off"].map((x) => h("th", {}, x))), ...rows)
+      : h("div", { class: "empty" }, "No business requirements yet.")));
+}
+
+function msgView(m, e) {
+  const mine = m.role === "user";
+  return h("div", { class: "msg " + (mine ? "me" : "ai") }, h("div", { class: "who small mute" }, mine ? m.author : `Assistant · ${m.mode === "offline" ? "offline search" : m.mode}`),
+    h("div", { class: "bubble" }, m.text),
+    m.sources && m.sources.length ? h("div", { class: "srcs" }, ...m.sources.slice(0, 4).map((s, i) => h("span", { class: "src", title: s.text.slice(0, 400) }, `D${i + 1} · ${s.title}`))) : null,
+    m.deliverable ? h("a", { class: "btn", href: engHref(e.id, "deliverables") }, "Review the draft →") : null);
+}
+
+async function tabAssistant(body, e) {
+  const [msgs, st] = await Promise.all([api(`/api/engagements/${e.id}/chat`), api("/api/assistant/status")]);
+  const log = h("div", { class: "chatlog" }, ...(msgs.length ? msgs.map((m) => msgView(m, e)) : [h("div", { class: "empty" }, "Ask about the customer's documents, requirements, budget, go-live readiness, approvals or costs.")]));
+  const input = h("textarea", { rows: 2, placeholder: "Ask the assistant…", class: "grow" });
+  const ask = async (text) => {
+    text = (text || input.value).trim();
+    if (!text) return;
+    input.value = ""; if (log.querySelector(".empty")) log.replaceChildren();
+    log.append(msgView({ role: "user", author: me, text }, e));
+    const wait = h("div", { class: "msg ai" }, h("div", { class: "bubble mute" }, "Thinking…"));
+    log.append(wait); log.scrollTop = log.scrollHeight;
+    try { const m = await api(`/api/engagements/${e.id}/chat`, { method: "POST", body: { question: text } }); wait.replaceWith(msgView(m, e)); }
+    catch (err) { wait.replaceWith(h("div", { class: "msg ai" }, h("div", { class: "bubble" }, "Error: " + err.message))); }
+    log.scrollTop = log.scrollHeight;
+  };
+  const sugg = ["What is the customer's monthly budget?", "Are we ready for go-live?", "Which requirements are still open?", "Draft the pipeline for this engagement", "Prepare the go-live plan"];
+  body.append(h("div", { class: "card chat" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(st)),
+    h("p", { class: "small mute", style: "margin:4px 0 8px" }, st.mode === "model" ? "Answers come from a local model and cite the documents [D], requirements [R] and live delivery data [L] they use."
+      : "No local model is answering, so answers come from search and live data. Start Ollama and run `ollama pull llama3.1:8b` for written answers." + (st.model ? ` (${st.detail})` : "")),
+    log, h("div", { class: "sugg" }, ...sugg.map((s) => h("button", { type: "button", onclick: () => ask(s) }, s))),
+    h("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); ask(); } }, input, h("button", { class: "primary" }, "Ask")),
+    h("p", { class: "small mute", style: "margin:6px 0 0" }, "The assistant is read-only. Anything it drafts waits for a signed sign-off on the Deliverables tab.")));
+  log.scrollTop = log.scrollHeight;
+}
+
+async function tabDeliverables(body, e) {
+  const list = await api(`/api/engagements/${e.id}/deliverables`);
+  const draft = async (kind) => {
+    try { await api(`/api/engagements/${e.id}/deliverables`, { method: "POST", body: { kind } }); toast("Draft created"); route(); } catch (err) { toast(err.message); }
+  };
+  const act = async (d, what, decision) => {
+    try {
+      if (what === "apply") { const r = await api(`/api/engagements/${e.id}/deliverables/${d.id}/apply`, { method: "POST", body: {} }); toast(`Committed to ${r.appliedBranch}`); }
+      else await api(`/api/engagements/${e.id}/deliverables/${d.id}/signoff`, { method: "POST", body: { decision, comment: decision === "reject" ? prompt("Why?") || "" : "" } });
+      route();
+    } catch (err) { toast(err.message); }
+  };
+  const repo = d => d.repo || (e.repos || [])[0];
+  body.append(h("div", { class: "card row" }, h("b", { class: "grow" }, "Draft from the business requirements"),
+    h("button", { onclick: () => draft("pipeline") }, "Draft pipeline (.oprelease.yml)"), h("button", { onclick: () => draft("golive-plan") }, "Draft go-live plan")),
+  ...(list.length ? list.map((d) => h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, d.title), h("span", { class: "chip " + ({ draft: "queued", "signed-off": "succeeded", applied: "succeeded", rejected: "failed" }[d.status] || "") }, d.status)),
+    h("div", { class: "small mute" }, `${d.kind === "pipeline" ? "Pipeline file" : "Go-live plan"} · drafted by ${d.generatedBy === "rules" ? "rules (no model)" : d.generatedBy} for ${d.requestedBy} · ${when(d.createdAt)}`,
+      d.sources && d.sources.length ? " · traces to " + d.sources.join(", ") : ""),
+    d.problems && d.problems.length ? h("div", { class: "probs" }, ...d.problems.map((p) => h("div", { class: "problem" }, h("span", { class: "chip failed" }, "problem"), p)))
+      : d.kind === "pipeline" ? h("div", { class: "small", style: "margin-top:6px" }, h("span", { class: "chip succeeded" }, "valid"), " checked against the pipeline schema and module catalog") : null,
+    h("pre", {}, d.content),
+    d.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${d.signOff.decision === "approve" ? "Signed off" : "Rejected"} by ${d.signOff.by} · ${when(d.signOff.at)} · digest `, h("code", {}, short(d.digest, 12))) : null,
+    d.appliedBranch ? h("div", { class: "small" }, "Committed to ", h("a", { href: `#/repos/${repo(d)}?ref=${encodeURIComponent(d.appliedBranch)}` }, `${repo(d)} · ${d.appliedBranch}`), " at ", h("code", {}, short(d.appliedCommit, 8))) : null,
+    h("div", { class: "row", style: "margin-top:8px" },
+      d.status === "draft" ? [h("button", { class: "primary", disabled: !!(d.problems && d.problems.length), onclick: () => act(d, "signoff", "approve") }, "Sign off"),
+        h("button", { class: "danger", onclick: () => act(d, "signoff", "reject") }, "Reject")] : null,
+      d.status === "signed-off" ? h("button", { class: "primary", onclick: () => act(d, "apply") }, `Commit to ${repo(d)} for review`) : null)))
+    : [h("div", { class: "card empty" }, "No deliverables yet. Draft one here, or ask the assistant to \"draft the pipeline\".")]));
+}
+
+async function tabMap(body, e) {
+  if (!features.graph) return body.append(h("div", { class: "card empty" }, "The data layer is turned off on this server."));
+  await api("/api/graph/sync", { method: "POST", body: {} }).catch(() => {});
+  const full = await api(`/api/graph/lineage?type=engagement&id=${encodeURIComponent(e.id)}&depth=2&limit=400`);
+  // The business view: the engagement's own records and what delivers them.
+  // Release-level detail (commits, deployments, approvals) is one click away
+  // in the Data explorer.
+  const keep = new Set(["customer", "engagement", "document", "requirement", "deliverable", "repository", "environment", "person"]);
+  const k = (r) => r.type + "\u0000" + r.id;
+  const objs = full.objects.filter((o) => keep.has(o.type) && (o.type !== "engagement" || o.id === e.id));
+  const ids = new Set(objs.map(k));
+  const sub = { root: full.root, objects: objs, links: full.links.filter((l) => ids.has(k(l.from)) && ids.has(k(l.to))) };
+  const byType = {};
+  for (const o of sub.objects) (byType[o.type] ||= []).push(o);
+  body.append(h("div", { class: "xgrid" },
+    h("div", { class: "card" }, h("b", {}, "Engagement map"), h("span", { class: "mute small" }, "  the customer, documents, requirements, deliverables, repositories and environments, linked in the data layer"),
+      lineageSVG(sub), h("a", { class: "btn", href: exHref({ type: "engagement", id: e.id }) }, "Open in Data explorer (history, properties)")),
+    h("div", { class: "card" }, h("b", {}, "Linked records"), ...Object.entries(byType).map(([t, os]) => h("div", { class: "lgroup" }, h("div", { class: "small mute" }, `${t} (${os.length})`),
+      ...os.map((o) => h("a", { class: "lchip", href: exHref({ type: o.type, id: o.id }) }, dot(o.type), lbl(o.label))))))));
+}
+
+async function tabEvidence(body, e) {
+  const p = await api(`/api/engagements/${e.id}/evidence`);
+  const ev = p.evidence;
+  const so = ev.signOffs.map((s) => h("tr", {}, h("td", {}, s.kind), h("td", {}, s.title, h("div", { class: "mono small mute" }, s.id)), h("td", {}, chip(s.decision)),
+    h("td", { class: "small" }, s.by, h("div", { class: "mute" }, when(s.at))), h("td", {}, h("span", { class: "chip " + (s.verified ? "succeeded" : "failed"), title: s.problem || "" }, s.verified ? "signature verified" : "INVALID"))));
+  const deps = p.deployments.map((d) => h("tr", {}, h("td", {}, d.repo.replace(/^hosted:/, "")), h("td", {}, d.environment), h("td", { class: "mono" }, short(d.commit, 7)),
+    h("td", {}, chip(d.status)), h("td", { class: "small" }, (d.approvers || []).join(", ") || "–")));
+  const runs = (p.runs || []).map((r) => h("tr", {}, h("td", { class: "mono small" }, r.ID), h("td", {}, r.Environment || "–"), h("td", {}, chip(r.Status)),
+    h("td", { class: "small" }, (r.Policies || []).map((x) => `${x.id}: ${x.decision}`).join(" · ")), h("td", {}, h("code", { class: "mute" }, short(r.BundleDigest, 12)))));
+  body.append(h("div", { class: "card row" },
+    h("span", { class: "chip " + (ev.auditIntact ? "succeeded" : "failed") }, ev.auditIntact ? "audit chain verified" : "audit chain BROKEN"),
+    h("span", { class: "mute small grow" }, `${ev.signOffs.length} signed sign-offs · ${ev.outstanding.length} requirements without sign-off · ${ev.audit.length} audit entries · generated ${when(ev.generatedAt)}`),
+    h("a", { class: "btn primary", href: `/api/engagements/${e.id}/evidence?download=1` }, "Download evidence pack (JSON)")),
+  h("div", { class: "card" }, h("b", {}, "Customer sign-offs"), so.length ? h("table", {}, h("tr", {}, ...["Kind", "Item", "Decision", "By", "Signature"].map((x) => h("th", {}, x))), ...so) : h("div", { class: "mute small" }, "None yet.")),
+  h("div", { class: "card" }, h("b", {}, "Deployment approvals"), deps.length ? h("table", {}, h("tr", {}, ...["Repository", "Environment", "Commit", "Status", "Approved by"].map((x) => h("th", {}, x))), ...deps) : h("div", { class: "mute small" }, "No deployments yet.")),
+  h("div", { class: "card" }, h("b", {}, "Signed policy attestations"), runs.length ? h("table", {}, h("tr", {}, ...["Run", "Environment", "Status", "Policies", "Bundle"].map((x) => h("th", {}, x))), ...runs) : h("div", { class: "mute small" }, "No sealed bundles yet.")),
+  h("div", { class: "card" }, h("b", {}, "Audit trail"), h("table", {}, ...ev.audit.slice().reverse().map((a) => h("tr", {}, h("td", { class: "mono small" }, "#" + a.seq), h("td", { class: "small" }, when(a.time)),
+    h("td", {}, h("b", {}, a.kind)), h("td", { class: "small" }, a.holder || (a.detail && a.detail.actor) || ""), h("td", {}, h("code", { class: "mute" }, short(a.hash, 10))))))));
+}

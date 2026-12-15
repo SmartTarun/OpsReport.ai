@@ -1,0 +1,41 @@
+{
+  "environments": [
+    {
+      "name": "dev",
+      "description": "Every push to a release branch",
+      "approvals": 0
+    },
+    {
+      "name": "qa",
+      "description": "Integration testing",
+      "approvals": 1,
+      "autoPromote": true
+    },
+    {
+      "name": "prod",
+      "description": "Customer facing",
+      "approvals": 2
+    }
+  ],
+  "lifecycles": [
+    {
+      "name": "standard",
+      "phases": [
+        "dev",
+        "qa",
+        "prod"
+      ]
+    },
+    {
+      "name": "hotfix",
+      "phases": [
+        "qa",
+        "prod"
+      ]
+    }
+  ],
+  "default": "standard",
+  "repos": {
+    "SmartTarun/hotfixes": "hotfix"
+  }
+}

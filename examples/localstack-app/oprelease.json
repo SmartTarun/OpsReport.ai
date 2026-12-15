@@ -1,0 +1,16 @@
+{
+  "versionId": "oprelease-demo",
+  "author": "release-bot@oprelease.local",
+  "artifacts": [
+    {"name": "orders-api", "reference": "ghcr.io/smarttarun/orders-api@sha256:4f1c3a1e0b6f2d9c8a7b6e5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a291"}
+  ],
+  "workspaces": [
+    {"name": "demo", "dir": "infra", "plan": ".oprelease/demo/plan.bin", "planJson": ".oprelease/demo/plan.json"}
+  ],
+  "opa": {"bundle": "policies"},
+  "policies": [
+    {"id": "security.baseline", "category": "security", "query": "data.oprelease.security.deny"},
+    {"id": "network.no-public-exposure", "category": "network", "query": "data.oprelease.network.deny"},
+    {"id": "cost.guardrails", "category": "cost", "query": "data.oprelease.cost.deny"}
+  ]
+}
