@@ -23,6 +23,13 @@ ui/canvas/            Open-core release canvas
 tools/boundarycheck/  Enforces the Open-Core / Enterprise boundary in CI
 ```
 
+## Commit-to-infrastructure flow
+
+Sign in with GitHub, push to a release branch, and `oprelease-server` plans,
+seals, policy-checks, applies (under a fenced lease) and verifies the
+infrastructure, rolling back to the last known-good bundle if anything fails.
+Runs locally on LocalStack: see [deploy/localstack/README.md](deploy/localstack/README.md).
+
 ## Boundary rules (enforced, not conventional)
 
 1. `core/` never imports `enterprise/`. Checked by `boundarycheck` and proven by
@@ -40,6 +47,7 @@ tools/boundarycheck/  Enforces the Open-Core / Enterprise boundary in CI
 | `integration`    | `make integration`   | Cross-module wiring (`-tags integration`) |
 | `lock-recovery`  | `make lock-recovery` | Real-process crash, contention, failed-apply lock release (`-tags lockrecovery`) |
 | `core-standalone`| `make core-standalone` | Core passes with enterprise absent |
+| `e2e-localstack` | `make localstack-up e2e` | Login, push webhook, bundle, preflight, lease-locked apply, verify, rollback, lock recovery and monitoring against LocalStack with real terraform/opa (`-tags e2e`) |
 
 Make them required on `main` once the repo is on GitHub:
 `scripts/require-checks.sh OWNER/REPO`.

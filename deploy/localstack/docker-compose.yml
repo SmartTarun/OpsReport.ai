@@ -1,0 +1,41 @@
+# Local AWS (LocalStack) + Oprelease server.
+#   make up      # or: docker compose -f deploy/localstack/docker-compose.yml --env-file deploy/localstack/.env up -d --build
+# Fill deploy/localstack/.env from .env.example first.
+name: oprelease
+
+services:
+  localstack:
+    image: localstack/localstack:4.4   # pinned: last line verified with the e2e flow test
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: s3,sqs,dynamodb,sts
+      PERSISTENCE: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  oprelease:
+    build:
+      context: ../..
+      dockerfile: deploy/localstack/Dockerfile
+    depends_on:
+      localstack:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: .env
+    environment:
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      OPRELEASE_SIGNING_KEY: /run/secrets/policy.key  # from `make keys`
+    volumes:
+      - oprelease-data:/var/lib/oprelease
+      - ./keys:/run/secrets:ro  # policy.key (+ github-app.pem if you use a GitHub App)
+
+volumes:
+  oprelease-data:
