@@ -61,3 +61,29 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: core/go.mod }
       - run: make core-standalone
+
+  # Commit -> bundle -> preflight -> lease-locked apply -> verify/rollback,
+  # against LocalStack with real terraform and opa (core/e2e).
+  e2e-localstack:
+    name: e2e-localstack
+    runs-on: ubuntu-latest
+    needs: [boundary]
+    timeout-minutes: 25
+    services:
+      localstack:
+        image: localstack/localstack:4.4
+        ports: ["4566:4566"]
+        env:
+          SERVICES: s3,sqs,dynamodb,sts
+        options: >-
+          --health-cmd "curl -fsS http://localhost:4566/_localstack/health"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod }
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: 1.9.8, terraform_wrapper: false }
+      - uses: open-policy-agent/setup-opa@v2
+        with: { version: 0.70.0 }
+      - run: make e2e

@@ -1,0 +1,13 @@
+{
+  "window": "45s",
+  "interval": "1s",
+  "consecutive": 3,
+  "timeout": "5s",
+  "probes": [
+    {"name": "aws-services", "type": "localstack", "services": ["s3", "sqs", "dynamodb"]},
+    {"name": "assets-bucket", "type": "s3_bucket", "bucket": "oprelease-demo-assets"},
+    {"name": "healthz-object", "type": "s3_object", "bucket": "oprelease-demo-assets", "key": "healthz.json"},
+    {"name": "orders-queue", "type": "sqs_queue", "queue": "oprelease-demo-orders"},
+    {"name": "orders-table", "type": "dynamodb_table", "table": "oprelease-demo-orders"}
+  ]
+}
