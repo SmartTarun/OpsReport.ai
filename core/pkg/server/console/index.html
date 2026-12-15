@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oprelease console</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--mute:#5f6b7a;--line:#e3e7ec;--brand:#3b5bdb;--ok:#137333;--okbg:#e6f4ea;--warn:#a05a00;--warnbg:#fef3e0;--bad:#c5221f;--badbg:#fce8e6;--idle:#eef1f5}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#141a26;color:#fff;display:flex;align-items:center;gap:18px;padding:0 20px;height:52px;position:sticky;top:0;z-index:2}
+header b{font-size:16px;letter-spacing:.2px}header b span{color:#8ea6ff}
+nav{display:flex;gap:4px;overflow-x:auto;flex:1}nav a{color:#c9d1dc;text-decoration:none;padding:7px 12px;border-radius:6px;white-space:nowrap}
+nav a.on,nav a:hover{background:#263147;color:#fff}.who{color:#c9d1dc;font-size:13px;white-space:nowrap}
+.badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:#e8590c;color:#fff;font-size:11px;text-align:center;margin-left:4px}
+main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.grow{flex:1}
+.lane{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:0;overflow-x:auto;margin-top:10px}
+.env{position:relative;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#fbfcfd;margin-right:26px}
+.env:not(:last-child):after{content:"";position:absolute;right:-22px;top:50%;width:18px;height:2px;background:#b8c2d0}
+.env:not(:last-child):before{content:"";position:absolute;right:-24px;top:calc(50% - 4px);border:5px solid transparent;border-left-color:#b8c2d0}
+.env h3{margin:0 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute)}
+.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.chip{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;background:var(--idle);color:var(--mute)}
+.succeeded,.approve{background:var(--okbg);color:var(--ok)}.awaiting_approval,.queued,.running{background:var(--warnbg);color:var(--warn)}
+.failed,.rejected,.reject{background:var(--badbg);color:var(--bad)}
+button,.btn{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--brand);border-color:var(--brand);color:#fff}button.danger{color:var(--bad)}button:disabled{opacity:.5;cursor:not-allowed}
+input,textarea,select{font:inherit;border:1px solid var(--line);border-radius:7px;padding:6px 10px;background:#fff}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:600;font-size:12px}
+a{color:var(--brand)}.mute{color:var(--mute)}.small{font-size:12px}.empty{color:var(--mute);text-align:center;padding:30px}
+.sig{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}.sig:last-child{border:0}
+.lock{display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--ok);color:#fff;font-size:10px;text-align:center;line-height:14px}
+pre{background:#0f1420;color:#d6deeb;padding:12px;border-radius:8px;overflow:auto;max-height:420px;font-size:12px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#141a26;color:#fff;padding:10px 16px;border-radius:8px;display:none}
+.secret{background:#fff8db;border:1px solid #f0d36e;padding:10px;border-radius:8px;word-break:break-all}
+@media(max-width:700px){header{gap:10px;padding:0 12px}.who{display:none}main{padding:16px 12px}}
+</style>
+</head>
+<body>
+<header><b>Op<span>release</span></b><nav id="nav"></nav><span class="who" id="who"></span></header>
+<main id="main"><p class="empty">Loading…</p></main>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

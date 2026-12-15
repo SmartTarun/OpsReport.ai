@@ -37,6 +37,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lease"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/policy"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/tfapply"
@@ -45,6 +46,10 @@ import (
 const (
 	SpecFile   = "oprelease.json"
 	HealthFile = "oprelease.health.json"
+
+	// SourceHosted marks runs of repositories hosted by this server
+	// (package gitserver): no GitHub token, no commit statuses.
+	SourceHosted = "hosted"
 )
 
 // Backend is the Terraform S3 backend shared by every release.
@@ -75,7 +80,13 @@ type Config struct {
 	Statuses *github.Statuses   // nil = do not report commit statuses
 	BaseURL  string             // public URL of this server, for status links
 
-	Gates   policy.Chain // promotion gates (enterprise RBAC plugs in here)
+	Gates policy.Chain // promotion gates (enterprise RBAC plugs in here)
+
+	// Lifecycle turns pushes into releases promoted through environments
+	// (dev -> qa -> prod) with signed approvals. nil = every push to a
+	// release branch deploys straight to the repo's single environment.
+	Lifecycle *lifecycle.Service
+
 	Metrics *monitor.Registry
 	Monitor *monitor.Monitor
 
@@ -150,6 +161,9 @@ func New(c Config) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{c: c, store: st, lstore: ls, leases: lease.NewManager(ls), queue: make(chan string, 1024)}
+	if c.Lifecycle != nil {
+		c.Lifecycle.OnQueued(func(d lifecycle.Deployment) { e.enqueueDeployment(d) })
+	}
 	e.exec = tfapply.New(tfapply.Config{Leases: e.leases, Journal: j, Runner: e.tfRunner(), Holder: c.Holder,
 		TTL: c.LeaseTTL, TakeoverGrace: c.TakeoverGrace, Log: c.Log})
 	return e, nil
@@ -183,8 +197,12 @@ func (e *Engine) EnsureBackend(ctx context.Context) error {
 // Submit records a push and queues it. A redelivered webhook (same delivery
 // id) returns the original run with created=false and is not queued again.
 func (e *Engine) Submit(deliveryID string, ev github.PushEvent) (Run, bool, error) {
+	return e.submit(deliveryID, ev, "")
+}
+
+func (e *Engine) submit(deliveryID string, ev github.PushEvent, src string) (Run, bool, error) {
 	r := Run{DeliveryID: deliveryID, Repo: ev.Repo.FullName, CloneURL: ev.Repo.CloneURL, Branch: ev.Branch(),
-		Commit: ev.After, Pusher: ev.Pusher.Name, Status: StatusQueued}
+		Commit: ev.After, Pusher: ev.Pusher.Name, Status: StatusQueued, Source: src}
 	if ev.Installation != nil {
 		r.Installation = ev.Installation.ID
 	}
@@ -196,6 +214,9 @@ func (e *Engine) Submit(deliveryID string, ev github.PushEvent) (Run, bool, erro
 	case !e.releaseBranch(r.Branch, ev.Repo.DefaultBranch):
 		r.Status, r.Reason = StatusIgnored, "branch "+r.Branch+" is not a release branch"
 	}
+	if r.Status == StatusQueued && e.c.Lifecycle != nil {
+		return e.submitRelease(r, ev)
+	}
 	run, created, err := e.store.create(r)
 	if err != nil || !created {
 		return run, created, err
@@ -206,6 +227,62 @@ func (e *Engine) Submit(deliveryID string, ev github.PushEvent) (Run, bool, erro
 		e.count(run.Status)
 	}
 	return run, true, nil
+}
+
+// SubmitHosted records a push to a repository hosted by this server
+// (ev.Repo.CloneURL is the bare repository's local path). It behaves
+// exactly like a GitHub push, without GitHub tokens or commit statuses.
+func (e *Engine) SubmitHosted(deliveryID string, ev github.PushEvent) (Run, bool, error) {
+	return e.submit(deliveryID, ev, SourceHosted)
+}
+
+// submitRelease creates (or finds) the lifecycle release of a push. Its
+// first deployment becomes a run through the OnQueued hook, or waits for
+// approvals.
+func (e *Engine) submitRelease(r Run, ev github.PushEvent) (Run, bool, error) {
+	rel, dep, created, err := e.c.Lifecycle.CreateRelease(lifecycle.ReleaseInput{Repo: r.Repo, CloneURL: r.CloneURL,
+		Source: r.Source, Branch: r.Branch, Commit: r.Commit, Pusher: r.Pusher})
+	if err != nil {
+		return Run{}, false, err
+	}
+	if run, ok := e.store.byDelivery(deploymentDelivery(dep.ID)); ok {
+		return run, created, nil
+	}
+	r.ReleaseID, r.DeploymentID, r.Environment = rel.ID, dep.ID, dep.Environment
+	r.Status, r.Reason = StatusAwaiting, fmt.Sprintf("%s needs %d signed approval(s) before it deploys", dep.Environment, dep.Required)
+	if dep.Status != lifecycle.AwaitingApproval {
+		r.Status, r.Reason = Status(dep.Status), dep.Reason
+	}
+	return r, created, nil
+}
+
+func deploymentDelivery(depID string) string { return "deployment/" + depID }
+
+// enqueueDeployment creates the run of a queued deployment. Idempotent: the
+// deployment id is the run's delivery id.
+func (e *Engine) enqueueDeployment(d lifecycle.Deployment) {
+	rel, ok := e.c.Lifecycle.Release(d.ReleaseID)
+	if !ok {
+		return
+	}
+	by := d.RequestedBy
+	if by == "" || by == "oprelease" {
+		by = rel.Pusher
+	}
+	src := rel.Source
+	if src == "github" {
+		src = ""
+	}
+	run, created, err := e.store.create(Run{DeliveryID: deploymentDelivery(d.ID), Repo: rel.Repo, CloneURL: rel.CloneURL,
+		Branch: rel.Branch, Commit: rel.Commit, Pusher: by, Source: src, Status: StatusQueued,
+		Environment: d.Environment, ReleaseID: rel.ID, DeploymentID: d.ID})
+	if err != nil {
+		e.logf("deployment %s: %v", d.ID, err)
+		return
+	}
+	if created {
+		e.queue <- run.ID
+	}
 }
 
 func (e *Engine) releaseBranch(b, def string) bool {
@@ -226,6 +303,12 @@ func (e *Engine) Start(ctx context.Context) {
 			r.Steps = append(r.Steps, Step{Name: "resume", Status: "info", At: time.Now().UTC(), Detail: "re-queued after restart"})
 		})
 		e.queue <- id
+	}
+	if e.c.Lifecycle != nil {
+		// Deployments queued just before a crash, before their run existed.
+		for _, d := range e.c.Lifecycle.Deployments(func(d lifecycle.Deployment) bool { return d.Status == lifecycle.Queued }) {
+			e.enqueueDeployment(d)
+		}
 	}
 	for {
 		select {
@@ -269,7 +352,7 @@ func (e *Engine) count(s Status) {
 }
 
 func (e *Engine) setStatus(ctx context.Context, r Run, st github.Status, desc string) {
-	if e.c.Statuses == nil {
+	if e.c.Statuses == nil || r.Source == SourceHosted {
 		return
 	}
 	target := ""

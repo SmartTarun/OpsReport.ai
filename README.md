@@ -30,6 +30,17 @@ seals, policy-checks, applies (under a fenced lease) and verifies the
 infrastructure, rolling back to the last known-good bundle if anything fails.
 Runs locally on LocalStack: see [deploy/localstack/README.md](deploy/localstack/README.md).
 
+## Environments, approvals and built-in repositories
+
+Set `OPRELEASE_LIFECYCLE_FILE=example` (dev -> qa with 1 approval -> prod with
+2) or point it at your own file ([examples/lifecycle/lifecycle.json](examples/lifecycle/lifecycle.json)).
+Every push creates one release that deploys to the first environment; later
+environments need signed approvals and must prove the configuration verified
+upstream. Repositories can live inside Oprelease (`/git/<owner>/<name>.git`,
+push with a personal access token); a push starts a release like a GitHub
+webhook. Open `/console/`. Root modules may declare `variable "environment"`
+to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
+
 ## Boundary rules (enforced, not conventional)
 
 1. `core/` never imports `enterprise/`. Checked by `boundarycheck` and proven by

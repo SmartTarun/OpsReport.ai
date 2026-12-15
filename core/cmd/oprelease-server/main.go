@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +26,8 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
@@ -168,9 +171,26 @@ func run() error {
 			Services: splitList(env("OPRELEASE_LOCALSTACK_SERVICES", "s3,sqs,dynamodb"))}})
 	}
 
+	dataDir := env("OPRELEASE_DATA_DIR", "/var/lib/oprelease")
+	trust := dsse.NewKeyring(verifiers...)
+
+	// Environments and lifecycles (dev -> qa -> prod with signed approvals).
+	var lc *lifecycle.Service
+	if f := env("OPRELEASE_LIFECYCLE_FILE", ""); f != "" {
+		cfg := lifecycle.Example()
+		if f != "example" {
+			if cfg, err = lifecycle.LoadConfig(f); err != nil {
+				return err
+			}
+		}
+		if lc, err = lifecycle.Open(filepath.Join(dataDir, "lifecycle"), cfg, signer, trust); err != nil {
+			return err
+		}
+	}
+
 	eng, err := pipeline.New(pipeline.Config{
-		DataDir: env("OPRELEASE_DATA_DIR", "/var/lib/oprelease"),
-		Signer:  signer, Trust: dsse.NewKeyring(verifiers...),
+		DataDir: dataDir, Lifecycle: lc,
+		Signer: signer, Trust: trust,
 		AWS: aws,
 		Backend: pipeline.Backend{Bucket: env("OPRELEASE_STATE_BUCKET", "oprelease-tfstate"),
 			LockTable: env("OPRELEASE_LOCK_TABLE", "oprelease-tflock"), Region: aws.Region},
@@ -196,8 +216,19 @@ func run() error {
 	go eng.Start(ctx)
 	go mon.Run(ctx)
 
+	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc}
+	// Built-in Git hosting: pushes start releases like GitHub webhooks.
+	if env("OPRELEASE_REPOS", "true") == "true" {
+		repos := &gitserver.Server{Root: filepath.Join(dataDir, "repos"), GitBin: env("GIT_BIN", "git"), BaseURL: baseURL}
+		repos.OnPush = server.PushToPipeline(eng, repos)
+		tk, err := gitserver.OpenTokens(filepath.Join(dataDir, "git-tokens.json"))
+		if err != nil {
+			return err
+		}
+		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
+	}
 	srv := &http.Server{Addr: env("OPRELEASE_ADDR", ":8080"), ReadHeaderTimeout: 10 * time.Second,
-		Handler: server.Handler(server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon})}
+		Handler: server.Handler(opts)}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

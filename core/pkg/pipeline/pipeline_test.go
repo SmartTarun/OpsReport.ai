@@ -110,7 +110,7 @@ func TestStore_PersistsAndResumesUnfinishedRuns(t *testing.T) {
 	if got := s2.unfinished(); len(got) != 1 || got[0] != r.ID {
 		t.Fatalf("unfinished %v", got)
 	}
-	if kg, ok := s2.KnownGood("o/app"); !ok || kg.Commit != sha1 {
+	if kg, ok := s2.KnownGood("o/app", ""); !ok || kg.Commit != sha1 {
 		t.Fatal("known-good not persisted")
 	}
 	if _, created, _ := s2.create(Run{DeliveryID: "d"}); created {

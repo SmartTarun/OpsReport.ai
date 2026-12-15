@@ -11,6 +11,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lease"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/policy"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/preflight"
@@ -24,6 +25,14 @@ func (e *Engine) process(ctx context.Context, id string) {
 		e.logf("run %s: %v", id, err)
 		return
 	}
+	if r.DeploymentID != "" {
+		if _, err := e.c.Lifecycle.Start(r.DeploymentID, r.ID); err != nil {
+			r, _ = e.store.Update(id, func(r *Run) { r.Status, r.Reason = StatusFailed, "deployment: "+err.Error() })
+			e.count(StatusFailed)
+			return
+		}
+		e.step(id, "deployment.started", "info", r.Environment+" "+r.DeploymentID+" of "+r.ReleaseID)
+	}
 	e.setStatus(ctx, r, github.StatusPending, "Oprelease: planning and policy checks")
 	work := filepath.Join(e.c.DataDir, "work", id)
 
@@ -33,6 +42,15 @@ func (e *Engine) process(ctx context.Context, id string) {
 	e.count(final)
 	e.c.Metrics.Set("oprelease_last_run_duration_seconds", "wall time of the last finished run", time.Since(start).Seconds(), "repo", r.Repo)
 	e.step(id, "run.finished", map[bool]string{true: "ok", false: "fail"}[final == StatusSucceeded], string(final)+" "+reason)
+	if r.DeploymentID != "" {
+		// A rolled-back deployment did not deliver the release: Failed.
+		if _, err := e.c.Lifecycle.Finish(r.DeploymentID, lifecycle.Outcome{Succeeded: final == StatusSucceeded,
+			BundleDigest: r.BundleDigest, ConfigRootHashes: r.ConfigRoots, Reason: reason}); err != nil {
+			e.step(id, "deployment.finished", "fail", err.Error())
+		} else {
+			e.step(id, "deployment.finished", "info", r.Environment+" "+string(final))
+		}
+	}
 
 	switch final {
 	case StatusSucceeded:
@@ -51,16 +69,36 @@ func (e *Engine) process(ctx context.Context, id string) {
 
 // release runs steps 1-5 and returns the terminal status.
 func (e *Engine) release(ctx context.Context, r Run, work string) (Status, string) {
-	p, err := e.prepare(ctx, r.ID, r.Repo, r.CloneURL, r.Commit, filepath.Join(work, "release"), "")
+	p, err := e.prepare(ctx, r.ID, source{r.Repo, r.CloneURL, r.Source, r.Environment}, r.Commit, filepath.Join(work, "release"), "")
 	if err != nil {
 		return StatusFailed, err.Error()
 	}
+	roots := p.logicalConfigRoots()
 	_, _ = e.store.Update(r.ID, func(x *Run) {
 		x.BundleDigest = p.Result.Digest
+		x.ConfigRoots = roots
 		x.Policies = policySummaries(p.Result.Results)
 	})
 	if p.Result.Denied {
 		return StatusBlocked, "policy denied: " + denials(p.Result.Results)
+	}
+	if r.DeploymentID != "" {
+		// Same release, same configuration: every environment after the
+		// first must prove the configuration verified upstream.
+		if want := e.c.Lifecycle.ExpectedConfig(r.ReleaseID); want != nil {
+			if lifecycle.ConfigDigest(want) != lifecycle.ConfigDigest(roots) {
+				e.step(r.ID, "release.config", "fail", "configuration differs from the release verified upstream")
+				return StatusBlocked, fmt.Sprintf("configuration of %s differs from release %s (config root hashes %v, release pinned %v)",
+					r.Environment, r.ReleaseID, roots, want)
+			}
+			e.step(r.ID, "release.config", "ok", "identical to the configuration verified upstream")
+		}
+		res, err := e.c.Lifecycle.CheckApprovals(r.DeploymentID)
+		if err != nil {
+			e.step(r.ID, "approvals", "fail", err.Error())
+			return StatusBlocked, "approvals: " + err.Error()
+		}
+		e.step(r.ID, "approvals", "ok", fmt.Sprintf("%d signed approval(s) verified: %v", len(res.Approvers), res.Approvers))
 	}
 
 	rep, err := e.preflight(ctx, r, p)
@@ -72,7 +110,7 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 	}
 
 	// Step 4: lease-locked apply, workspace by workspace.
-	kg, haveKG := e.store.KnownGood(r.Repo)
+	kg, haveKG := e.store.KnownGood(r.Repo, r.Environment)
 	var applied []string
 	for _, w := range p.Spec.Workspaces {
 		sb, _ := p.binding(w.Name)
@@ -141,7 +179,7 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 		for _, sb := range p.Result.Bundle.Manifest.StateBindings {
 			hashes[sb.Workspace] = sb.ConfigRootHash
 		}
-		if err := e.store.SetKnownGood(KnownGood{Repo: r.Repo, CloneURL: r.CloneURL, Commit: r.Commit, BundleDigest: p.Result.Digest,
+		if err := e.store.SetKnownGood(KnownGood{Repo: r.Repo, Environment: r.Environment, Source: r.Source, CloneURL: r.CloneURL, Commit: r.Commit, BundleDigest: p.Result.Digest,
 			ConfigRootHashs: hashes, RunID: r.ID, VerifiedAt: time.Now().UTC()}); err != nil {
 			return StatusFailed, "record known-good: " + err.Error()
 		}
@@ -158,7 +196,7 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 // prepareKnownGood re-plans the known-good commit and proves it is the same
 // configuration that was verified (config root hash per workspace).
 func (e *Engine) prepareKnownGood(ctx context.Context, runID string, kg KnownGood, dir string) (*prepared, error) {
-	kp, err := e.prepare(ctx, runID, kg.Repo, kg.CloneURL, kg.Commit, dir, "rollback.")
+	kp, err := e.prepare(ctx, runID, source{kg.Repo, kg.CloneURL, kg.Source, kg.Environment}, kg.Commit, dir, "rollback.")
 	if err != nil {
 		return nil, err
 	}

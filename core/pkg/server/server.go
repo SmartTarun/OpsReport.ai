@@ -13,6 +13,19 @@
 //	GET  /api/health       live probe results, known-good  (session)
 //	GET  /healthz          liveness
 //	GET  /metrics          Prometheus text format
+//
+// Console (session; POST/DELETE need JSON and X-Requested-With: oprelease):
+//
+//	GET  /console/                         console UI
+//	GET  /api/environments|overview|releases|approvals|audit
+//	GET  /api/releases/{id}                release with deployments
+//	POST /api/releases/{id}/promote        {"environment":"qa"}
+//	POST /api/deployments/{id}/decision    {"decision":"approve|reject","comment":""}
+//	GET  /api/deployments/{id}/approvals   envelopes, re-verified
+//	GET  /api/repos, POST /api/repos       hosted repositories
+//	GET  /api/repos/{owner}/{name}[/tree|/blob]
+//	GET|POST /api/tokens, DELETE /api/tokens/{id}
+//	/git/{owner}/{name}.git                Git smart HTTP (basic auth: user + token)
 package server
 
 import (
@@ -23,6 +36,8 @@ import (
 	"net/http"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -34,6 +49,11 @@ type Options struct {
 	WebhookSecret []byte
 	Engine        *pipeline.Engine
 	Monitor       *monitor.Monitor
+
+	Lifecycle  *lifecycle.Service // environments, promotions, approvals (nil = off)
+	Repos      *gitserver.Server  // built-in Git hosting (nil = off)
+	Tokens     *gitserver.Tokens  // personal access tokens for Git over HTTP
+	GitBackend string             // path of git-http-backend; default from git --exec-path
 }
 
 const maxWebhookBody = 25 << 20 // GitHub caps payloads at 25 MB
@@ -64,6 +84,7 @@ func Handler(o Options) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		_ = o.Engine.Metrics().WritePrometheus(w)
 	})
+	o.registerConsole(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }
@@ -122,6 +143,7 @@ var page = template.Must(template.New("p").Parse(`<!doctype html><html><head><me
 .succeeded{color:#137333}.blocked,.rolled_back{color:#b06000}.failed,.rollback_failed{color:#c5221f}code{font-size:12px}</style></head><body>
 <h1>Oprelease</h1>
 {{if not .Login}}<p><a href="/auth/login">Sign in with GitHub</a></p>{{else}}
+<p><a href="/console/">Open the console</a> (environments, approvals, releases, repositories)</p>
 <p>Signed in as <b>{{.Login}}</b>. Live health: {{if .Healthy}}<b class="succeeded">healthy</b>{{else}}<b class="failed">not healthy</b>{{end}}</p>
 <h2>Probes</h2><table><tr><th>Probe</th><th>Type</th><th>OK</th><th>Detail</th></tr>
 {{range .Probes}}<tr><td>{{.Probe}}</td><td>{{.Type}}</td><td>{{.OK}}</td><td>{{.Detail}}</td></tr>{{end}}</table>
