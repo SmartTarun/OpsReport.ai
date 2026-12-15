@@ -86,7 +86,7 @@ async function promote(releaseId, env) {
 // ---------- Approvals ----------
 async function viewApprovals() {
   if (!features.lifecycles) return page("Approvals", "Lifecycles are not enabled on this server.");
-  const items = await api("/api/approvals");
+  const items = (await api("/api/approvals")) || [];
   setBadge(items.filter((i) => i.canDecide).length);
   if (!items.length) return page("Approvals", "Deployments waiting for your signed decision.", h("div", { class: "card empty" }, "Inbox zero. Nothing is waiting for approval."));
   page("Approvals", "Each decision is signed (DSSE, Ed25519), bound to this release's commit and configuration digest, and written to the audit trail.",
@@ -227,7 +227,7 @@ async function route() {
     else if (top === "explorer") await viewExplorer(query);
     else if (top === "modules") await viewModules(query);
     else await (routes.find((r) => r[0] === top) || routes[0])[2]();
-    if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge(i.filter((x) => x.canDecide).length)).catch(() => {});
+    if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge((i || []).filter((x) => x.canDecide).length)).catch(() => {});
   } catch (e) { page("Something went wrong", e.message); }
 }
 (async () => {

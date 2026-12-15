@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -222,5 +223,14 @@ func TestEvidencePack(t *testing.T) {
 	ev, _ = s.Evidence(e.ID)
 	if ev.SignOffs[0].Verified || ev.SignOffs[0].Problem == "" || len(ev.Outstanding) != 2 {
 		t.Fatalf("%+v", ev.SignOffs)
+	}
+}
+
+func TestSearchWithNoMatchIsEmptyArray(t *testing.T) {
+	s, _ := open(t)
+	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex"}, "tarun")
+	s.AddDocument(e.ID, "a.md", "other", []byte("hello world"), "tarun")
+	if b, _ := json.Marshal(s.Search(e.ID, "kubernetes", 5)); string(b) != "[]" {
+		t.Fatalf("%s", b)
 	}
 }
