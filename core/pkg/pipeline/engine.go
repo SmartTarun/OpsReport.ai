@@ -33,11 +33,14 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundlebuild"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lease"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/policy"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/tfapply"
@@ -86,6 +89,12 @@ type Config struct {
 	// (dev -> qa -> prod) with signed approvals. nil = every push to a
 	// release branch deploys straight to the repo's single environment.
 	Lifecycle *lifecycle.Service
+
+	// Pipeline files (.oprelease.yml).
+	Modules    *modules.Catalog      // predefined module catalog; nil = pipelines may not use modules
+	Prices     *cost.Table           // cost estimates; nil = built-in list prices
+	RunScripts bool                  // allow `run` checks (shell commands from the repository)
+	Evaluator  bundlebuild.Evaluator // policy evaluation; nil = opa eval (OPABin)
 
 	Metrics *monitor.Registry
 	Monitor *monitor.Monitor
@@ -211,8 +220,12 @@ func (e *Engine) submit(deliveryID string, ev github.PushEvent, src string) (Run
 		r.Status, r.Reason = StatusIgnored, "branch deleted"
 	case r.Branch == "":
 		r.Status, r.Reason = StatusIgnored, "not a branch push"
-	case !e.releaseBranch(r.Branch, ev.Repo.DefaultBranch):
-		r.Status, r.Reason = StatusIgnored, "branch "+r.Branch+" is not a release branch"
+	case src == SourceHosted && e.hostedTrigger(ev) != nil:
+		r.Status, r.Reason = StatusIgnored, e.hostedTrigger(ev).Error()
+	case src != SourceHosted || !e.hasPipelineFile(ev):
+		if !e.releaseBranch(r.Branch, ev.Repo.DefaultBranch) {
+			r.Status, r.Reason = StatusIgnored, "branch "+r.Branch+" is not a release branch"
+		}
 	}
 	if r.Status == StatusQueued && e.c.Lifecycle != nil {
 		return e.submitRelease(r, ev)

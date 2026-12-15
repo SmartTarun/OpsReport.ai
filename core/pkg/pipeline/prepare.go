@@ -13,6 +13,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundlebuild"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
@@ -65,6 +66,8 @@ type prepared struct {
 	Health     monitor.HealthSpec
 	Result     bundlebuild.Result
 	BundlePath string
+	Cost       *cost.Report // nil without a pipeline file
+	File       *filePlan    // nil for legacy oprelease.json repos
 }
 
 func (p *prepared) binding(ws string) (bundle.StateBinding, bool) {
@@ -158,18 +161,29 @@ func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, d
 	}
 	e.step(runID, label+"checkout", "ok", shortSHA(commit))
 
-	spec, err := bundlebuild.LoadSpec(filepath.Join(src, SpecFile))
+	spec, health, fp, err := e.specs(src, dir, so.Environment, so.Repo)
 	if err != nil {
 		return nil, err
 	}
-	health, err := monitor.LoadHealthSpec(filepath.Join(src, HealthFile))
-	if err != nil {
-		return nil, err
+	if fp != nil {
+		e.step(runID, label+"pipeline.loaded", "ok", filepath.Base(fp.Path))
+		if err := e.vendorModules(ctx, runID, label, fp, spec); err != nil {
+			return nil, err
+		}
+		if label == "" { // a rollback restores a release that already passed its checks
+			if err := e.scriptChecks(ctx, runID, fp, src, commit); err != nil {
+				return nil, err
+			}
+		}
 	}
 	spec.CommitSHA = commit
 	spec.VersionID = spec.VersionID + "+" + shortSHA(commit)
 	if spec.OPA.Binary == "" {
 		spec.OPA.Binary = e.c.OPABin
+	}
+	var planEnv []string
+	if so.Environment != "" {
+		planEnv = []string{"TF_VAR_environment=" + so.Environment}
 	}
 	for i := range spec.Workspaces {
 		w := &spec.Workspaces[i]
@@ -193,13 +207,23 @@ func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, d
 			return nil, err
 		}
 		e.step(runID, label+"terraform.init", "ok", w.Name)
+	}
+	if fp != nil && label == "" {
+		if err := e.terraformChecks(ctx, runID, fp, spec); err != nil {
+			return nil, err
+		}
+	}
+	for i := range spec.Workspaces {
+		w := &spec.Workspaces[i]
+		env := planEnv
+		if fp != nil {
+			// The server's own variables (environment, aws_endpoint) come last
+			// and cannot be overridden by the file (validation refuses it too).
+			env = append(fp.Resolved.Environ(strings.TrimPrefix(w.Name, repo+"/")), planEnv...)
+		}
 		// Planning does not take the state lock: a saved plan is rejected by
 		// apply if the state moved since, and apply itself runs under the lease.
-		var planEnv []string
-		if so.Environment != "" {
-			planEnv = []string{"TF_VAR_environment=" + so.Environment}
-		}
-		if _, err := e.tfEnv(ctx, w.Dir, planEnv, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
+		if _, err := e.tfEnv(ctx, w.Dir, env, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
 			return nil, err
 		}
 		js, err := e.tf(ctx, w.Dir, "show", "-json", "-no-color", w.Plan)
@@ -214,9 +238,30 @@ func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, d
 
 	b := bundlebuild.Builder{Runner: envRunner{e.env()}, Signers: []dsse.Signer{e.c.Signer},
 		TerraformBin: e.c.TerraformBin, GitBin: e.c.GitBin}
+	b.Evaluator = e.c.Evaluator
+	var gate *gateEvaluator
+	if fp != nil {
+		table := e.c.Prices
+		if table == nil {
+			table = cost.Default()
+		}
+		var next bundlebuild.Evaluator = bundlebuild.OPAEvaluator{Bin: spec.OPA.Binary, Runner: b.Runner}
+		if e.c.Evaluator != nil {
+			next = e.c.Evaluator
+		}
+		gate = &gateEvaluator{next: next, table: table,
+			budget: fp.Resolved.Budget, advisory: label != ""}
+		b.Evaluator = gate
+	}
 	res, err := b.Build(ctx, spec)
 	if err != nil {
 		return nil, err
+	}
+	var report *cost.Report
+	if gate != nil && gate.report != nil {
+		report = gate.report
+		e.step(runID, label+"cost.estimated", map[bool]string{true: "ok", false: "fail"}[len(fp.Resolved.Budget.Check(*report)) == 0 || label != ""],
+			fmt.Sprintf("%.2f -> %.2f %s/month (%+.2f)", report.Before, report.After, report.Currency, report.Delta))
 	}
 	raw, err := res.Bundle.Encode()
 	if err != nil {
@@ -231,7 +276,7 @@ func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, d
 		verdict = "fail"
 	}
 	e.step(runID, label+"bundle.sealed", verdict, res.Digest)
-	return &prepared{ns: repo, Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp}, nil
+	return &prepared{ns: repo, Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp, Cost: report, File: fp}, nil
 }
 
 func tailStr(b []byte, n int) string {

@@ -20,6 +20,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
@@ -59,7 +60,8 @@ func setupConsole(t *testing.T) *console {
 	}
 	t.Cleanup(func() { g.Close() })
 	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys}}
-	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs}))
+	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
+		Modules: &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}, ModulesRepo: "platform/modules"}))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
 	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs}
@@ -256,7 +258,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer",
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {

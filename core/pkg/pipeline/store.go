@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/preflight"
 )
@@ -88,6 +89,8 @@ type Run struct {
 	BundleDigest string                `json:"bundleDigest,omitempty"`
 	ConfigRoots  map[string]string     `json:"configRootHashes,omitempty"` // logical workspace -> config root hash
 	Policies     []PolicySummary       `json:"policies,omitempty"`
+	Pipeline     string                `json:"pipeline,omitempty"` // .oprelease.yml, or "" for oprelease.json
+	Cost         *cost.Report          `json:"cost,omitempty"`
 	Preflight    *preflight.Report     `json:"preflight,omitempty"`
 	Applies      []ApplySummary        `json:"applies,omitempty"`
 	Verification *monitor.Verification `json:"verification,omitempty"`

@@ -24,12 +24,14 @@ import (
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
@@ -190,7 +192,19 @@ func run() error {
 		}
 	}
 
+	// Pipeline files: the module catalog is a hosted repository (one folder
+	// per module, tags "<module>/v<version>"); prices are built in unless a
+	// table file is given; `run` checks need an explicit opt-in.
+	modulesRepo := env("OPRELEASE_MODULES_REPO", "platform/modules")
+	catalog := &modules.Catalog{Repo: filepath.Join(dataDir, "repos", filepath.FromSlash(modulesRepo)+".git"), GitBin: env("GIT_BIN", "git")}
+	var prices *cost.Table
+	if pf := os.Getenv("OPRELEASE_PRICES"); pf != "" {
+		if prices, err = cost.Load(pf); err != nil {
+			return err
+		}
+	}
 	eng, err := pipeline.New(pipeline.Config{
+		Modules: catalog, Prices: prices, RunScripts: env("OPRELEASE_RUN_SCRIPTS", "false") == "true",
 		DataDir: dataDir, Lifecycle: lc,
 		Signer: signer, Trust: trust,
 		AWS: aws,
@@ -218,7 +232,8 @@ func run() error {
 	go eng.Start(ctx)
 	go mon.Run(ctx)
 
-	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc}
+	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc,
+		Modules: catalog, ModulesRepo: modulesRepo}
 	// Built-in Git hosting: pushes start releases like GitHub webhooks.
 	if env("OPRELEASE_REPOS", "true") == "true" {
 		repos := &gitserver.Server{Root: filepath.Join(dataDir, "repos"), GitBin: env("GIT_BIN", "git"), BaseURL: baseURL}

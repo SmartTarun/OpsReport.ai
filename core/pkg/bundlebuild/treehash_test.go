@@ -75,3 +75,21 @@ func TestDirDigestEmptyAndSymlink(t *testing.T) {
 		t.Fatal("symlink must be rejected")
 	}
 }
+
+func TestConfigRootHashCoversVendoredModules(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, ".modules", "vpc"), 0o755)
+	os.MkdirAll(filepath.Join(dir, ".terraform"), 0o755)
+	os.WriteFile(filepath.Join(dir, "main.tf"), []byte("module \"vpc\" { source = \"./.modules/vpc\" }\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".modules", "vpc", "main.tf"), []byte("# v1\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".terraform", "x.tf"), []byte("# tooling\n"), 0o644)
+	a, _ := bundlebuild.ConfigRootHash(dir)
+	os.WriteFile(filepath.Join(dir, ".terraform", "x.tf"), []byte("# changed tooling\n"), 0o644)
+	if b, _ := bundlebuild.ConfigRootHash(dir); a != b {
+		t.Fatal(".terraform changed the hash")
+	}
+	os.WriteFile(filepath.Join(dir, ".modules", "vpc", "main.tf"), []byte("# v2\n"), 0o644)
+	if c, _ := bundlebuild.ConfigRootHash(dir); a == c {
+		t.Fatal("vendored module change not covered by the config root hash")
+	}
+}
