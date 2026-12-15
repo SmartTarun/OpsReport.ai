@@ -17,6 +17,8 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -29,6 +31,7 @@ type console struct {
 	lc    *lifecycle.Service
 	eng   *pipeline.Engine
 	repos *gitserver.Server
+	graph *graphsync.Syncer
 }
 
 func setupConsole(t *testing.T) *console {
@@ -50,10 +53,16 @@ func setupConsole(t *testing.T) *console {
 	repos := &gitserver.Server{Root: filepath.Join(dir, "repos")}
 	repos.OnPush = PushToPipeline(eng, repos)
 	a := &webauth.Authenticator{AllowedLogins: []string{"tarun", "alice", "bob"}, SessionKey: []byte(strings.Repeat("k", 32))}
-	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk}))
+	g, err := graph.Open(filepath.Join(dir, "graph.db"), graph.ReleaseSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Close() })
+	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys}}
+	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs}))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
-	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos}
+	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs}
 }
 
 // call does an authenticated API request as user and decodes the reply.
@@ -247,7 +256,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode",
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {

@@ -41,6 +41,17 @@ push with a personal access token); a push starts a release like a GitHub
 webhook. Open `/console/`. Root modules may declare `variable "environment"`
 to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
 
+## Release graph (Explorer)
+
+Oprelease keeps a connected model of everything it knows: repositories,
+commits, pushes, releases, deployments, signed approvals, runs, bundles,
+Terraform workspaces, environments and people, as typed objects with typed
+links and a hash-chained history. It lives in an embedded SQLite file
+(`$OPRELEASE_DATA_DIR/graph.db`, no extra service, works air-gapped) and is a
+read model: locks and approvals are always decided by their own signed
+records. Open `/console/#/explorer` to search any object and follow its
+lineage. Disable with `OPRELEASE_GRAPH=false`.
+
 ## Boundary rules (enforced, not conventional)
 
 1. `core/` never imports `enterprise/`. Checked by `boundarycheck` and proven by

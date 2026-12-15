@@ -76,6 +76,27 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 @media(max-width:800px){.rlayout{flex-direction:column}.rnav{width:auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}
 .rnav-title,.rnav-sep,.rnav .soon{display:none}.explorer{width:118px;font-size:12px}
 .ctool .small{display:none}.statusbar span:nth-child(n+3):not(:nth-last-child(2)){display:none}.statusbar{white-space:nowrap}.panelgrid{grid-template-columns:1fr}.rbody{padding:8px}.codewrap{height:calc(100vh - 52px - 70px)}}
+
+/* explorer */
+main.xwide{max-width:1400px}
+.xhead form{margin:6px 0 8px}.xhead input{min-width:240px}
+.xlayout{display:grid;grid-template-columns:220px 1fr;gap:14px;margin-top:12px}
+.xtypes{padding:8px}.xtypes a{display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;color:var(--ink);text-decoration:none}
+.xtypes a.on{background:#e8edfb;color:var(--brand);font-weight:600}.xtypes a:hover{background:#f0f2f6}
+.tdot{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;color:#fff;font-size:11px;flex:none}
+.kv{display:inline-block;margin:0 10px 2px 0;color:var(--mute)}.kv b{color:var(--ink);font-weight:500;margin-left:4px}
+.xtitle{margin:0;font-size:18px;word-break:break-all}
+.xgrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px}
+.lineage{width:100%;height:auto;display:block;margin-top:6px}
+.lineage .edge{stroke:#c3cad5;stroke-width:1.4}.lineage .node{stroke:#fff;stroke-width:2}.lineage .root{stroke:#141a26;stroke-width:3}
+.lineage .nicon{fill:#fff;font-size:11px;pointer-events:none}.lineage .nlabel{fill:#334;font-size:10.5px}
+.lineage a:hover .node{stroke:#141a26}
+.lgroup{margin-top:10px}.lchip{display:inline-flex;gap:6px;align-items:center;margin:4px 6px 0 0;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:14px;text-decoration:none;color:var(--ink);font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lchip:hover{border-color:var(--brand)}
+.props th{width:34%;font-family:inherit}.props td{word-break:break-all}
+.tl{margin-top:8px}.tlrow{display:flex;gap:12px;align-items:flex-start;padding:7px 0;border-bottom:1px dashed var(--line)}.tlrow:last-child{border:0}
+.tlseq{color:var(--mute);min-width:36px}
+@media(max-width:900px){.xlayout,.xgrid{grid-template-columns:1fr}.xtypes{display:flex;flex-wrap:wrap}.xtypes a{flex:0 0 auto}}
 </style>
 </head>
 <body>
@@ -84,5 +105,6 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 <script src="code.js"></script>
+<script src="explorer.js"></script>
 </body>
 </html>
