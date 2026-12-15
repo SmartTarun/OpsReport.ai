@@ -1,0 +1,303 @@
+// Command oprelease-server runs the commit-to-infrastructure flow:
+// GitHub login, push webhooks, signed release bundles, lease-locked
+// terraform apply, health verification with autonomous rollback, and
+// monitoring of the released AWS (or LocalStack) services.
+//
+// Configuration is by environment variable; see README.md.
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal("oprelease-server: ", err)
+	}
+}
+
+func env(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+
+// secret reads K, or the file named by K_FILE (docker/k8s secrets).
+func secret(k string) (string, error) {
+	if f := os.Getenv(k + "_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		return strings.TrimSpace(string(b)), err
+	}
+	return os.Getenv(k), nil
+}
+
+func readHex(path string, n int) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	b, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil || len(b) != n {
+		return nil, fmt.Errorf("%s: expected %d hex-encoded bytes", path, n)
+	}
+	return b, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func run() error {
+	logger := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
+
+	// Signing and trust (oprelease keygen --out keys/policy).
+	keyPath := env("OPRELEASE_SIGNING_KEY", "")
+	if keyPath == "" {
+		return errors.New("OPRELEASE_SIGNING_KEY is required (create one with: oprelease keygen --out keys/policy)")
+	}
+	seed, err := readHex(keyPath, ed25519.SeedSize)
+	if err != nil {
+		return err
+	}
+	signer := dsse.NewEd25519Signer(ed25519.NewKeyFromSeed(seed))
+	verifiers := []dsse.Verifier{signer.Verifier()}
+	for _, p := range splitList(env("OPRELEASE_TRUST", "")) {
+		pub, err := readHex(p, ed25519.PublicKeySize)
+		if err != nil {
+			return err
+		}
+		verifiers = append(verifiers, dsse.NewEd25519Verifier(ed25519.PublicKey(pub)))
+	}
+
+	// GitHub.
+	whSecret, err := secret("GITHUB_WEBHOOK_SECRET")
+	if err != nil || whSecret == "" {
+		return errors.Join(errors.New("GITHUB_WEBHOOK_SECRET (or _FILE) is required"), err)
+	}
+	clientSecret, err := secret("GITHUB_CLIENT_SECRET")
+	if err != nil {
+		return err
+	}
+	apiURL := env("GITHUB_API_URL", github.DefaultAPIURL)
+	var tokens github.TokenSource
+	if appID := env("GITHUB_APP_ID", ""); appID != "" {
+		id, _ := strconv.ParseInt(appID, 10, 64)
+		inst, _ := strconv.ParseInt(env("GITHUB_APP_INSTALLATION_ID", ""), 10, 64)
+		pemBytes, err := os.ReadFile(env("GITHUB_APP_PRIVATE_KEY_FILE", ""))
+		if err != nil {
+			return fmt.Errorf("GITHUB_APP_PRIVATE_KEY_FILE: %w", err)
+		}
+		key, err := github.ParseRSAPrivateKey(pemBytes)
+		if err != nil {
+			return err
+		}
+		tokens = &github.AppInstallation{AppID: id, InstallationID: inst, Key: key, APIURL: apiURL}
+	} else if tok, _ := secret("GITHUB_TOKEN"); tok != "" {
+		tokens = github.StaticToken(tok)
+	}
+	var statuses *github.Statuses
+	if tokens != nil && env("OPRELEASE_REPORT_STATUS", "true") == "true" {
+		statuses = &github.Statuses{APIURL: apiURL, Tokens: tokens}
+	}
+
+	sessionKey, err := secret("OPRELEASE_SESSION_KEY")
+	if err != nil {
+		return err
+	}
+	if len(sessionKey) < 32 {
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		sessionKey = hex.EncodeToString(b)
+		logger.Print("OPRELEASE_SESSION_KEY not set (>= 32 chars): using a random key, sessions end on restart")
+	}
+	baseURL := strings.TrimRight(env("OPRELEASE_BASE_URL", "http://localhost:8080"), "/")
+	auth := &webauth.Authenticator{
+		OAuth: github.OAuth{ClientID: env("GITHUB_CLIENT_ID", ""), ClientSecret: clientSecret,
+			BaseURL: env("GITHUB_BASE_URL", github.DefaultBaseURL), APIURL: apiURL},
+		RedirectURL:   baseURL + "/auth/callback",
+		AllowedLogins: splitList(env("OPRELEASE_ALLOWED_LOGINS", "")),
+		SessionKey:    []byte(sessionKey),
+		SecureCookies: strings.HasPrefix(baseURL, "https://"),
+	}
+	if len(auth.AllowedLogins) == 0 {
+		logger.Print("OPRELEASE_ALLOWED_LOGINS is empty: nobody can sign in")
+	}
+
+	// AWS / LocalStack.
+	aws := &awsapi.Client{Endpoint: env("AWS_ENDPOINT_URL", ""), Region: env("AWS_REGION", "us-east-1"),
+		Creds: awsapi.Credentials{AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+			SessionToken: os.Getenv("AWS_SESSION_TOKEN")}}
+
+	metrics := monitor.NewRegistry()
+	iv, err := time.ParseDuration(env("OPRELEASE_MONITOR_INTERVAL", "15s"))
+	if err != nil {
+		return err
+	}
+	mon := &monitor.Monitor{Interval: iv, Timeout: 5 * time.Second, Metrics: metrics}
+	if aws.Endpoint != "" {
+		// Until the first release, watch the emulator itself.
+		mon.SetProbes([]monitor.Probe{monitor.LocalStackHealth{ProbeName: "aws-services", Endpoint: aws.Endpoint,
+			Services: splitList(env("OPRELEASE_LOCALSTACK_SERVICES", "s3,sqs,dynamodb"))}})
+	}
+
+	dataDir := env("OPRELEASE_DATA_DIR", "/var/lib/oprelease")
+	trust := dsse.NewKeyring(verifiers...)
+
+	// Environments and lifecycles (dev -> qa -> prod with signed approvals).
+	var lc *lifecycle.Service
+	if f := env("OPRELEASE_LIFECYCLE_FILE", ""); f != "" {
+		cfg := lifecycle.Example()
+		if f != "example" {
+			if cfg, err = lifecycle.LoadConfig(f); err != nil {
+				return err
+			}
+		}
+		if lc, err = lifecycle.Open(filepath.Join(dataDir, "lifecycle"), cfg, signer, trust); err != nil {
+			return err
+		}
+	}
+
+	// Pipeline files: the module catalog is a hosted repository (one folder
+	// per module, tags "<module>/v<version>"); prices are built in unless a
+	// table file is given; `run` checks need an explicit opt-in.
+	modulesRepo := env("OPRELEASE_MODULES_REPO", "platform/modules")
+	catalog := &modules.Catalog{Repo: filepath.Join(dataDir, "repos", filepath.FromSlash(modulesRepo)+".git"), GitBin: env("GIT_BIN", "git")}
+	var prices *cost.Table
+	if pf := os.Getenv("OPRELEASE_PRICES"); pf != "" {
+		if prices, err = cost.Load(pf); err != nil {
+			return err
+		}
+	}
+	eng, err := pipeline.New(pipeline.Config{
+		Modules: catalog, Prices: prices, RunScripts: env("OPRELEASE_RUN_SCRIPTS", "false") == "true",
+		DataDir: dataDir, Lifecycle: lc,
+		Signer: signer, Trust: trust,
+		AWS: aws,
+		Backend: pipeline.Backend{Bucket: env("OPRELEASE_STATE_BUCKET", "oprelease-tfstate"),
+			LockTable: env("OPRELEASE_LOCK_TABLE", "oprelease-tflock"), Region: aws.Region},
+		TerraformBin: env("TERRAFORM_BIN", "terraform"), OPABin: env("OPA_BIN", "opa"), GitBin: env("GIT_BIN", "git"),
+		Branches: splitList(env("OPRELEASE_RELEASE_BRANCHES", "")),
+		Tokens:   tokens, Statuses: statuses, BaseURL: baseURL,
+		Metrics: metrics, Monitor: mon, Log: os.Stderr,
+	})
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if env("OPRELEASE_BOOTSTRAP_BACKEND", "true") == "true" {
+		bctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := eng.EnsureBackend(bctx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	go eng.Start(ctx)
+	go mon.Run(ctx)
+
+	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc,
+		Modules: catalog, ModulesRepo: modulesRepo}
+	// Built-in Git hosting: pushes start releases like GitHub webhooks.
+	if env("OPRELEASE_REPOS", "true") == "true" {
+		repos := &gitserver.Server{Root: filepath.Join(dataDir, "repos"), GitBin: env("GIT_BIN", "git"), BaseURL: baseURL}
+		repos.OnPush = server.PushToPipeline(eng, repos)
+		tk, err := gitserver.OpenTokens(filepath.Join(dataDir, "git-tokens.json"))
+		if err != nil {
+			return err
+		}
+		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
+	}
+	// FDE workspace: customer engagements, documents, business requirements
+	// and the engagement assistant on a local model (Ollama), so customer
+	// data never leaves the machine and there is no per-token cost.
+	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
+		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
+		if err != nil {
+			return err
+		}
+		opts.Engagements = es
+		as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: strings.TrimRight(baseURL, "/") + "/schema/oprelease.json"}
+		if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
+			as.LLM = assistant.Ollama{URL: env("OPRELEASE_AI_URL", "http://localhost:11434"), Model: m}
+		}
+		opts.Assistant = as
+	}
+	// Release graph: an embedded SQLite read model (no extra service to run,
+	// works air-gapped). The systems of record stay authoritative.
+	if env("OPRELEASE_GRAPH", "true") == "true" {
+		g, err := graph.Open(filepath.Join(dataDir, "graph.db"), graph.ReleaseSchema())
+		if err != nil {
+			return err
+		}
+		defer g.Close()
+		syncer := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: opts.Repos, Keys: trust, Engagements: opts.Engagements}}
+		kick := make(chan struct{}, 1)
+		poke := func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+		if lc != nil {
+			lc.OnQueued(func(lifecycle.Deployment) { poke() })
+		}
+		if opts.Repos != nil {
+			next := opts.Repos.OnPush
+			opts.Repos.OnPush = func(p gitserver.Push) { next(p); poke() }
+		}
+		go syncer.Run(ctx, 10*time.Second, kick, logger.Printf)
+		opts.Graph, opts.GraphSync, opts.Reindex = g, syncer, poke
+	}
+	srv := &http.Server{Addr: env("OPRELEASE_ADDR", ":8080"), ReadHeaderTimeout: 10 * time.Second,
+		Handler: server.Handler(opts)}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	logger.Printf("listening on %s (base URL %s)", srv.Addr, baseURL)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

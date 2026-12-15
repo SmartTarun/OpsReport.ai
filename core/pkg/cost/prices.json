@@ -1,0 +1,45 @@
+{
+  "currency": "USD",
+  "source": "Built-in list prices, AWS us-east-1 on-demand, 730 hours a month. Override with OPRELEASE_PRICES.",
+  "resources": {
+    "aws_instance": {"attr": "instance_type", "prices": {
+      "t3.nano": 3.80, "t3.micro": 7.59, "t3.small": 15.18, "t3.medium": 30.37, "t3.large": 60.74, "t3.xlarge": 121.47,
+      "t4g.micro": 6.13, "t4g.small": 12.26, "t4g.medium": 24.53,
+      "m5.large": 70.08, "m5.xlarge": 140.16, "m5.2xlarge": 280.32, "m6i.large": 70.08, "m6i.xlarge": 140.16, "m7g.large": 59.57,
+      "c5.large": 62.05, "c5.xlarge": 124.10, "c6i.large": 62.05, "r5.large": 91.98, "r5.xlarge": 183.96, "r6i.large": 91.98}},
+    "aws_db_instance": {"attr": "instance_class", "double": "multi_az", "prices": {
+      "db.t3.micro": 12.41, "db.t3.small": 24.82, "db.t3.medium": 49.64, "db.t3.large": 99.28, "db.t4g.micro": 11.68, "db.t4g.medium": 46.72,
+      "db.m5.large": 124.83, "db.m5.xlarge": 249.66, "db.m6i.large": 124.83, "db.r5.large": 175.20, "db.r6i.large": 175.20},
+      "units": [{"attr": "allocated_storage", "typeAttr": "storage_type", "typePrices": {"gp2": 0.115, "gp3": 0.115, "io1": 0.125, "standard": 0.10}, "price": 0.115}]},
+    "aws_rds_cluster_instance": {"attr": "instance_class", "prices": {"db.t3.medium": 59.86, "db.t4g.medium": 56.94, "db.r5.large": 211.70, "db.r6g.large": 189.80}},
+    "aws_elasticache_cluster": {"attr": "node_type", "multiply": "num_cache_nodes", "prices": {
+      "cache.t3.micro": 12.41, "cache.t3.small": 24.82, "cache.t3.medium": 49.64, "cache.m5.large": 113.88, "cache.r5.large": 164.98}},
+    "aws_nat_gateway": {"monthly": 32.85},
+    "aws_lb": {"monthly": 16.43},
+    "aws_alb": {"monthly": 16.43},
+    "aws_elb": {"monthly": 18.25},
+    "aws_eks_cluster": {"monthly": 73.00},
+    "aws_eks_node_group": {"usage": "billed through its EC2 instances"},
+    "aws_eip": {"monthly": 3.65},
+    "aws_kms_key": {"monthly": 1.00},
+    "aws_secretsmanager_secret": {"monthly": 0.40},
+    "aws_route53_zone": {"monthly": 0.50},
+    "aws_ebs_volume": {"units": [{"attr": "size", "typeAttr": "type", "typePrices": {"gp3": 0.08, "gp2": 0.10, "io1": 0.125, "io2": 0.125, "st1": 0.045, "sc1": 0.015}, "price": 0.08}]},
+    "aws_dynamodb_table": {"when": {"billing_mode": "PROVISIONED"}, "usageOtherwise": "on-demand: billed per request",
+      "units": [{"attr": "read_capacity", "price": 0.0949}, {"attr": "write_capacity", "price": 0.4745}]},
+    "aws_s3_bucket": {"usage": "billed per GB stored and per request"},
+    "aws_sqs_queue": {"usage": "billed per request"},
+    "aws_sns_topic": {"usage": "billed per request"},
+    "aws_lambda_function": {"usage": "billed per request and duration"},
+    "aws_cloudwatch_log_group": {"usage": "billed per GB ingested"},
+    "aws_api_gateway_rest_api": {"usage": "billed per request"},
+    "aws_apigatewayv2_api": {"usage": "billed per request"}
+  },
+  "free": ["aws_vpc", "aws_subnet", "aws_security_group", "aws_security_group_rule", "aws_vpc_security_group_ingress_rule",
+    "aws_vpc_security_group_egress_rule", "aws_route_table", "aws_route", "aws_route_table_association", "aws_internet_gateway",
+    "aws_iam_role", "aws_iam_policy", "aws_iam_role_policy", "aws_iam_role_policy_attachment", "aws_iam_instance_profile",
+    "aws_s3_object", "aws_s3_bucket_versioning", "aws_s3_bucket_policy", "aws_s3_bucket_public_access_block",
+    "aws_s3_bucket_server_side_encryption_configuration", "aws_lb_listener", "aws_lb_target_group", "aws_lb_target_group_attachment",
+    "aws_db_subnet_group", "aws_elasticache_subnet_group", "aws_route53_record", "aws_sqs_queue_policy", "aws_ssm_parameter",
+    "aws_launch_template", "aws_key_pair", "aws_cloudwatch_metric_alarm", "aws_sns_topic_subscription"]
+}

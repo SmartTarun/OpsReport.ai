@@ -1,0 +1,3 @@
+.oprelease/
+.terraform/
+*.tfstate*
