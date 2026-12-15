@@ -1,0 +1,307 @@
+package server
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/approval"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
+)
+
+//go:embed console
+var consoleFS embed.FS
+
+// PushToPipeline turns pushes to hosted repositories into release runs,
+// exactly like GitHub push webhooks. Assign it to gitserver.Server.OnPush.
+func PushToPipeline(eng *pipeline.Engine, repos *gitserver.Server) func(gitserver.Push) {
+	return func(p gitserver.Push) {
+		owner, name, _ := strings.Cut(p.Repo, "/")
+		repo, err := repos.Get(context.Background(), owner, name)
+		if err != nil {
+			return
+		}
+		var ev github.PushEvent
+		ev.Ref, ev.Before, ev.After, ev.Deleted = p.Ref, p.Before, p.After, p.Deleted
+		ev.Repo.FullName, ev.Repo.CloneURL, ev.Repo.DefaultBranch = gitserver.SourcePrefix+p.Repo, repo.Path, repo.DefaultBranch
+		ev.Pusher.Name = p.Pusher
+		_, _, _ = eng.SubmitHosted("hosted/"+p.Repo+"/"+p.Ref+"/"+p.After, ev)
+	}
+}
+
+// registerConsole adds the environments, approvals, releases, repos, tokens
+// and audit APIs and the console UI.
+func (o Options) registerConsole(mux *http.ServeMux) {
+	a := o.Auth
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+
+	sub, _ := fs.Sub(consoleFS, "console")
+	static := http.FileServer(http.FS(sub))
+	mux.Handle("GET /console/", http.StripPrefix("/console/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "" {
+			r.URL.Path = "/"
+		}
+		static.ServeHTTP(w, r)
+	})))
+
+	api("GET /api/features", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil})
+	})
+
+	if lc := o.Lifecycle; lc != nil {
+		api("GET /api/environments", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Config()) })
+		api("GET /api/overview", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Overview()) })
+		api("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Releases()) })
+		api("GET /api/releases/{id}", func(w http.ResponseWriter, r *http.Request) {
+			rel, ok := lc.Release(r.PathValue("id"))
+			if !ok {
+				writeJSON(w, http.StatusNotFound, errBody("no such release"))
+				return
+			}
+			deps := lc.Deployments(func(d lifecycle.Deployment) bool { return d.ReleaseID == rel.ID })
+			writeJSON(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
+		})
+		api("POST /api/releases/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Environment string `json:"environment"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			d, created, err := lc.Promote(r.PathValue("id"), in.Environment, login(r))
+			if err != nil {
+				writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
+		})
+		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Inbox(login(r))) })
+		api("POST /api/deployments/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Decision approval.Decision `json:"decision"`
+				Comment  string            `json:"comment"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			if len(in.Comment) > 2000 || !utf8.ValidString(in.Comment) {
+				writeJSON(w, http.StatusBadRequest, errBody("comment must be valid text up to 2000 bytes"))
+				return
+			}
+			d, err := lc.Decide(r.PathValue("id"), login(r), in.Decision, in.Comment)
+			if err != nil {
+				writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, d)
+		})
+		api("GET /api/deployments/{id}/approvals", func(w http.ResponseWriter, r *http.Request) {
+			d, ok := lc.Deployment(r.PathValue("id"))
+			if !ok {
+				writeJSON(w, http.StatusNotFound, errBody("no such deployment"))
+				return
+			}
+			res, err := lc.CheckApprovals(d.ID)
+			// valid: enough approvals to deploy; signaturesValid: every stored
+			// envelope verifies and is bound to this deployment.
+			out := map[string]any{"envelopes": d.Approvals, "result": res, "valid": err == nil, "signaturesValid": len(res.Invalid) == 0}
+			if err != nil {
+				out["error"] = err.Error()
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
+		api("GET /api/audit", func(w http.ResponseWriter, r *http.Request) {
+			es, err := lc.Audit()
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
+				return
+			}
+			verr := lc.VerifyAudit()
+			out := map[string]any{"entries": es, "verified": verr == nil}
+			if verr != nil {
+				out["error"] = verr.Error()
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
+	}
+
+	if rp := o.Repos; rp != nil {
+		api("GET /api/repos", func(w http.ResponseWriter, r *http.Request) {
+			l, err := rp.List(r.Context())
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, l)
+		})
+		api("POST /api/repos", func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Owner, Name, DefaultBranch string }
+			if !decode(w, r, &in) {
+				return
+			}
+			// Community: repositories live under the creator's own namespace.
+			// Organisation namespaces and per-repo permissions are Enterprise RBAC.
+			if in.Owner == "" {
+				in.Owner = login(r)
+			}
+			if in.Owner != login(r) {
+				writeJSON(w, http.StatusForbidden, errBody("you can only create repositories under "+login(r)))
+				return
+			}
+			repo, err := rp.Create(r.Context(), in.Owner, in.Name, in.DefaultBranch)
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusCreated, repo)
+		})
+		api("GET /api/repos/{owner}/{name}", func(w http.ResponseWriter, r *http.Request) {
+			o, n := r.PathValue("owner"), r.PathValue("name")
+			repo, err := rp.Get(r.Context(), o, n)
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			ref := r.URL.Query().Get("ref")
+			if ref == "" {
+				ref = repo.DefaultBranch
+			}
+			br, _ := rp.Branches(r.Context(), o, n)
+			commits, _ := rp.Log(r.Context(), o, n, ref, 20)
+			writeJSON(w, http.StatusOK, map[string]any{"repo": repo, "ref": ref, "branches": br, "commits": commits})
+		})
+		api("GET /api/repos/{owner}/{name}/tree", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			es, err := rp.Tree(r.Context(), r.PathValue("owner"), r.PathValue("name"), q.Get("ref"), q.Get("path"))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, es)
+		})
+		api("GET /api/repos/{owner}/{name}/blob", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			b, err := rp.Blob(r.Context(), r.PathValue("owner"), r.PathValue("name"), q.Get("ref"), q.Get("path"))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			out := map[string]any{"path": q.Get("path"), "size": len(b), "binary": !utf8.Valid(b)}
+			if utf8.Valid(b) {
+				out["content"] = string(b)
+			}
+			writeJSON(w, http.StatusOK, out)
+		})
+	}
+
+	if tk := o.Tokens; tk != nil {
+		api("GET /api/tokens", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, tk.List(login(r))) })
+		api("POST /api/tokens", func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Label string }
+			if !decode(w, r, &in) {
+				return
+			}
+			if len(in.Label) > 100 {
+				writeJSON(w, http.StatusBadRequest, errBody("label too long"))
+				return
+			}
+			secret, info, err := tk.Issue(login(r), in.Label)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
+				return
+			}
+			info.Hash = ""
+			writeJSON(w, http.StatusCreated, map[string]any{"token": secret, "info": info})
+		})
+		api("DELETE /api/tokens/{id}", func(w http.ResponseWriter, r *http.Request) {
+			if err := tk.Revoke(login(r), r.PathValue("id")); err != nil {
+				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+		if o.Repos != nil {
+			if h, err := o.Repos.Handler(tk.BasicAuth, o.GitBackend); err == nil {
+				mux.Handle("/git/", h)
+			} else {
+				mux.HandleFunc("/git/", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusServiceUnavailable, errBody(err.Error()))
+				})
+			}
+		}
+	}
+}
+
+// jsonOnly makes state-changing API calls require a JSON body. Browsers
+// cannot send that cross-site without a CORS preflight (which this server
+// never grants), so it closes CSRF together with SameSite=Lax cookies.
+func jsonOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			if r.Method != http.MethodDelete || r.ContentLength > 0 {
+				mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				if mt != "application/json" {
+					writeJSON(w, http.StatusUnsupportedMediaType, errBody("Content-Type must be application/json"))
+					return
+				}
+			}
+			if r.Header.Get("X-Requested-With") != "oprelease" {
+				writeJSON(w, http.StatusForbidden, errBody("missing X-Requested-With: oprelease"))
+				return
+			}
+		}
+		h(w, r)
+	}
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("invalid JSON body: "+err.Error()))
+		return false
+	}
+	return true
+}
+
+func login(r *http.Request) string {
+	id, _ := webauth.IdentityFrom(r.Context())
+	return id.Login
+}
+
+func errBody(msg string) map[string]string { return map[string]string{"error": msg} }
+
+func lifecycleCode(err error) int {
+	switch {
+	case errors.Is(err, lifecycle.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, lifecycle.ErrSelfApproval):
+		return http.StatusForbidden
+	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition):
+		return http.StatusConflict
+	case errors.Is(err, lifecycle.ErrUnknownEnv), errors.Is(err, approval.ErrInvalid):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}
+
+func gitCode(err error) int {
+	switch {
+	case errors.Is(err, gitserver.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef):
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}

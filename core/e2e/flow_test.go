@@ -534,7 +534,7 @@ func TestCommitToInfraFlow(t *testing.T) {
 	})
 
 	t.Run("9 failed apply rolls back under the same lease", func(t *testing.T) {
-		known, _ := h.eng.Store().KnownGood(h.full)
+		known, _ := h.eng.Store().KnownGood(h.full, "")
 		// A migration step that fails during apply (plan is clean).
 		h.repo.write("infra/migrate.tf", `resource "terraform_data" "migrate" {
   input = "schema-v2"

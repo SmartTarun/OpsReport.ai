@@ -1,0 +1,74 @@
+# Oprelease product plan
+
+Oprelease is one console where a forward-deployed engineer (FDE) takes
+infrastructure from a commit to many customer environments and can prove, with
+signatures rather than tickets, exactly what is running where and who allowed
+it. It borrows proven ideas (Octopus lifecycles, Azure DevOps repos and
+environment approvals, Jenkins pipeline-as-code, continuous delivery to fleets
+of customer sites) with its own design: the signed Release Bundle is the unit
+of everything.
+
+## Who it is for
+
+**The FDE / platform engineer** who ships Terraform-managed infrastructure for
+several customers or sites, often in regulated or disconnected networks.
+They need: one place for code, pipelines, environments and approvals; safe
+promotion of the *same* release everywhere; automatic rollback; and evidence
+an auditor accepts without a ServiceNow export.
+
+**The approver** (tech lead, change manager, customer owner) who needs a
+phone-friendly inbox and a signature that means something.
+
+## MVP user journey (Community 1.0)
+
+1. **Install** `oprelease-server` (one Go binary or docker compose), sign in with GitHub.
+2. **Create a repository** in Oprelease (or connect a GitHub repo), create a
+   personal access token, `git push` Terraform + `oprelease.json`.
+3. **Dev deploys automatically**: plan, signed policy verdicts, preflight,
+   lease-locked apply, health verification, rollback on failure.
+4. **Promote** the same release to QA and Prod. The release's configuration is
+   pinned at its first success; every later environment must prove identical
+   config root hashes before it applies.
+5. **Approve** from the inbox (phone works). Each decision is a DSSE-signed
+   statement bound to the release, commit, configuration digest and
+   environment; the pusher and requester cannot approve their own change.
+6. **Audit**: every release, request, decision and outcome is in a
+   hash-chained journal; tampering is detected.
+7. **Ask** (later slice): a chat assistant on a local Llama model answers
+   "what is in prod for customer X and who approved it?" Read-only; any action
+   it proposes goes through the same signed approval.
+
+## Slices (stacked pull requests)
+
+Each slice ships something usable end to end, with tests (unit, integration,
+lock-recovery where state is touched) and screenshots.
+
+| # | Slice | Edition | Demo / acceptance criteria |
+|---|-------|---------|----------------------------|
+| 0 | Commit-to-infra flow (PR 1) | Community | Push -> plan -> signed bundle -> lease-locked apply -> verify -> rollback, green on LocalStack |
+| 1 | **Environments, lifecycles, signed approvals, built-in repos, console** (this slice) | Community | Push to a hosted repo deploys dev; QA/Prod need N distinct signed approvals; self-approval refused; out-of-order promotion refused; changed config refused; tampered approvals/audit detected; console screens for environments, approvals, releases, repositories, audit |
+| 2 | Variables and secrets per environment | Community (vault backends Enterprise) | Env-scoped values injected as TF_VAR_*; secrets encrypted at rest, never in bundles, logs or argv; bundle records only value digests |
+| 3 | Sites and fleet inventory | Community: sites; Enterprise: fleet waves, tenancy | Model customers/sites as environments with tags; promote a release across a wave of sites with a stop-on-failure policy |
+| 4 | Offline / air-gapped release bundles | Community | Export a signed bundle (plans, providers, policies) to a file, import and verify on a disconnected site, apply with the same lock and rollback guarantees |
+| 5 | Notifications and dashboard | Community | Slack/Teams/email webhooks on approval needed, deployed, rolled back; release history and DORA metrics (deploy frequency, lead time, change failure rate, MTTR) |
+| 6 | Runbooks | Community | One-off operational tasks run under the same lease, signed record and approval rules as releases |
+| 7 | AI chat (local Llama via Ollama) | Community (provider interface), Enterprise (org-wide knowledge) | Read-only answers grounded in releases, bundles, locks, policies and logs; works with AI disabled; no data leaves the host |
+| 8 | Deployment agents for customer networks | Enterprise | Outbound-only agent pulls signed bundles; no inbound access to customer networks |
+| 9 | RBAC, multi-tenancy, compliance reports | Enterprise | Approver groups per environment, tenant isolation, exportable evidence packs |
+
+Edition rule: anything that makes one release safe and verifiable is
+Community (Apache-2.0); anything that governs many teams or tenants is
+Enterprise. Features never move from Community to Enterprise.
+
+## Changelog
+
+### Slice 1 (unreleased)
+- `core/pkg/lifecycle`: environments, lifecycles, releases, deployments; same-config promotion; auto-promote; idempotent and restart-safe; hash-chained audit journal.
+- `core/pkg/approval`: DSSE-signed approval statements, four-eyes rule, threshold evaluation, tamper detection.
+- `core/pkg/gitserver`: built-in Git hosting over smart HTTP (git-http-backend), personal access tokens (hashed at rest), push events trigger the release pipeline.
+- `core/pkg/pipeline`: per-environment state, leases and known-good; TF_VAR_environment; approvals re-verified right before apply.
+- `core/pkg/server`: console UI (`/console/`) and JSON APIs; CSRF guard on writes.
+- Config: `OPRELEASE_LIFECYCLE_FILE` (`example` or a JSON file, see `examples/lifecycle/lifecycle.json`), `OPRELEASE_REPOS` (default true).
+
+### Slice 0 (PR 1)
+- GitHub login and webhooks, signed release bundles, lease-locked terraform apply, health verification, autonomous rollback, LocalStack end-to-end test.

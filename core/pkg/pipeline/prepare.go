@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,6 +58,7 @@ func (r envRunner) Run(ctx context.Context, dir, name string, args ...string) ([
 
 // prepared is a commit checked out, planned and sealed into a bundle.
 type prepared struct {
+	ns         string // workspace namespace
 	Commit     string
 	Src        string
 	Spec       bundlebuild.Spec
@@ -95,26 +97,63 @@ func (e *Engine) backendConfig(path, ws string) error {
 }
 
 func (e *Engine) tf(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	r, err := e.tfRunner().Run(ctx, dir, args...)
+	return e.tfEnv(ctx, dir, nil, args...)
+}
+
+// tfEnv runs terraform with extra environment variables.
+func (e *Engine) tfEnv(ctx context.Context, dir string, extra []string, args ...string) ([]byte, error) {
+	rn := e.tfRunner()
+	rn.Env = append(slices.Clone(rn.Env), extra...)
+	r, err := rn.Run(ctx, dir, args...)
 	if err == nil && (r.ExitCode != 0 || r.Interrupted) {
 		err = fmt.Errorf("terraform %s: exit %d: %s", args[0], r.ExitCode, tailStr(r.Stderr, 1500))
 	}
 	return r.Stdout, err
 }
 
+// source identifies where a release comes from and where it goes.
+type source struct {
+	Repo, CloneURL, Kind, Environment string
+}
+
+// namespace prefixes workspace names: "owner/repo" without lifecycles,
+// "owner/repo/<env>" with them, so each environment has its own state,
+// leases and Terraform lock.
+func (s source) namespace() string {
+	if s.Environment == "" {
+		return s.Repo
+	}
+	return s.Repo + "/" + s.Environment
+}
+
+// logicalConfigRoots maps un-namespaced workspace names to config root
+// hashes, comparable across environments.
+func (p *prepared) logicalConfigRoots() map[string]string {
+	out := map[string]string{}
+	for _, sb := range p.Result.Bundle.Manifest.StateBindings {
+		out[strings.TrimPrefix(sb.Workspace, p.ns+"/")] = sb.ConfigRootHash
+	}
+	return out
+}
+
 // prepare checks out commit into dir, plans every workspace and builds the
-// signed bundle. Workspace names are namespaced by repo ("owner/repo/ws") so
-// leases and state keys never collide across repositories.
-func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir, label string) (*prepared, error) {
-	tok, err := e.token(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("github token: %w", err)
+// signed bundle. Workspace names are namespaced (see source.namespace) so
+// leases and state keys never collide across repositories or environments.
+// With an environment, terraform plan sees TF_VAR_environment.
+func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, dir, label string) (*prepared, error) {
+	repo := so.namespace()
+	tok := ""
+	if so.Kind != SourceHosted {
+		var err error
+		if tok, err = e.token(ctx); err != nil {
+			return nil, fmt.Errorf("github token: %w", err)
+		}
 	}
 	src := filepath.Join(dir, "src")
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
-	if err := github.Checkout(ctx, e.c.GitBin, cloneURL, commit, src, tok); err != nil {
+	if err := github.Checkout(ctx, e.c.GitBin, so.CloneURL, commit, src, tok); err != nil {
 		return nil, err
 	}
 	e.step(runID, label+"checkout", "ok", shortSHA(commit))
@@ -156,7 +195,11 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 		e.step(runID, label+"terraform.init", "ok", w.Name)
 		// Planning does not take the state lock: a saved plan is rejected by
 		// apply if the state moved since, and apply itself runs under the lease.
-		if _, err := e.tf(ctx, w.Dir, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
+		var planEnv []string
+		if so.Environment != "" {
+			planEnv = []string{"TF_VAR_environment=" + so.Environment}
+		}
+		if _, err := e.tfEnv(ctx, w.Dir, planEnv, "plan", "-input=false", "-no-color", "-lock=false", "-out="+w.Plan); err != nil {
 			return nil, err
 		}
 		js, err := e.tf(ctx, w.Dir, "show", "-json", "-no-color", w.Plan)
@@ -188,7 +231,7 @@ func (e *Engine) prepare(ctx context.Context, runID, repo, cloneURL, commit, dir
 		verdict = "fail"
 	}
 	e.step(runID, label+"bundle.sealed", verdict, res.Digest)
-	return &prepared{Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp}, nil
+	return &prepared{ns: repo, Commit: commit, Src: src, Spec: spec, Health: health, Result: res, BundlePath: bp}, nil
 }
 
 func tailStr(b []byte, n int) string {
