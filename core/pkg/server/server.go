@@ -40,6 +40,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -56,6 +57,9 @@ type Options struct {
 	Repos      *gitserver.Server  // built-in Git hosting (nil = off)
 	Tokens     *gitserver.Tokens  // personal access tokens for Git over HTTP
 	GitBackend string             // path of git-http-backend; default from git --exec-path
+
+	Modules     *modules.Catalog // predefined module catalog (nil = off)
+	ModulesRepo string           // its hosted repository, e.g. "platform/modules"
 
 	Graph     *graph.Store      // release graph read model (nil = off)
 	GraphSync *graphsync.Syncer // indexer behind POST /api/graph/sync
@@ -91,6 +95,7 @@ func Handler(o Options) http.Handler {
 	})
 	o.registerConsole(mux)
 	o.registerGraph(mux)
+	o.registerPipelines(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }

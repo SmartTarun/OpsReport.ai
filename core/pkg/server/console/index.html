@@ -97,6 +97,16 @@ main.xwide{max-width:1400px}
 .tl{margin-top:8px}.tlrow{display:flex;gap:12px;align-items:flex-start;padding:7px 0;border-bottom:1px dashed var(--line)}.tlrow:last-child{border:0}
 .tlseq{color:var(--mute);min-width:36px}
 @media(max-width:900px){.xlayout,.xgrid{grid-template-columns:1fr}.xtypes{display:flex;flex-wrap:wrap}.xtypes a{flex:0 0 auto}}
+
+/* pipelines */
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.stage{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfd;position:relative}
+.stage-h{font-weight:600;font-size:13px;margin-bottom:6px;display:flex;gap:6px;align-items:center}
+.stage-i{display:inline-flex;width:22px;height:22px;border-radius:6px;background:#e8edfb;color:var(--brand);align-items:center;justify-content:center;font-size:12px}
+.stage.signed{border-color:#b7d9c2;background:#f3faf5}.stage.platform{border-style:dashed}
+.problem{padding:6px 0;border-bottom:1px dashed var(--line);display:flex;gap:10px;align-items:baseline}
+.num{text-align:right;font-variant-numeric:tabular-nums}.up{color:var(--bad)}.down{color:var(--ok)}
+.kpi{font-size:16px;font-weight:600;margin-left:14px}.req{color:var(--warn);font-size:11px;font-family:inherit}
 </style>
 </head>
 <body>
@@ -106,5 +116,6 @@ main.xwide{max-width:1400px}
 <script src="app.js"></script>
 <script src="code.js"></script>
 <script src="explorer.js"></script>
+<script src="pipelines.js"></script>
 </body>
 </html>

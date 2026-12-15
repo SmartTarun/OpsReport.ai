@@ -77,6 +77,10 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 	_, _ = e.store.Update(r.ID, func(x *Run) {
 		x.BundleDigest = p.Result.Digest
 		x.ConfigRoots = roots
+		x.Cost = p.Cost
+		if p.File != nil {
+			x.Pipeline = filepath.Base(p.File.Path)
+		}
 		x.Policies = policySummaries(p.Result.Results)
 	})
 	if p.Result.Denied {

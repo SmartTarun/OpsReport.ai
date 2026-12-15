@@ -40,8 +40,8 @@ function workspace(full, ref) {
   return ws;
 }
 
-const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"]];
-const SOON = [["Pull requests", "Slice 1c"], ["Security scans", "Slice 1c"], ["Review stats", "Slice 1c"], ["Pipelines", "Releases page"]];
+const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"], ["pipelines", "Pipelines", "▶"]];
+const SOON = [["Pull requests", "Slice 1c"], ["Security scans", "Slice 1c"], ["Review stats", "Slice 1c"]];
 
 async function viewCode(owner, name, query) {
   const q = new URLSearchParams(query || "");
@@ -66,6 +66,7 @@ async function viewCode(owner, name, query) {
   if (view === "pushes") return pushesView(body, repo, link);
   if (view === "branches") return branchesView(body, repo, info, link);
   if (view === "tags") return tagsView(body, repo, link);
+  if (view === "pipelines") return pipelinesView(body, repo, ref, link);
 }
 
 function emptyRepo(body, repo) {

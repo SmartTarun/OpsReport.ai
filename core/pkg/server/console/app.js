@@ -203,7 +203,7 @@ async function viewAudit() {
 // ---------- Shell ----------
 const routes = [
   ["environments", "Environments", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases],
-  ["repos", "Repositories", viewRepos], ["explorer", "Explorer", () => viewExplorer("")], ["audit", "Audit", viewAudit],
+  ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Explorer", () => viewExplorer("")], ["audit", "Audit", viewAudit],
 ];
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
@@ -221,6 +221,7 @@ async function route() {
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
     else if (top === "explorer") await viewExplorer(query);
+    else if (top === "modules") await viewModules(query);
     else await (routes.find((r) => r[0] === top) || routes[0])[2]();
     if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge(i.filter((x) => x.canDecide).length)).catch(() => {});
   } catch (e) { page("Something went wrong", e.message); }

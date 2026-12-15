@@ -41,6 +41,16 @@ push with a personal access token); a push starts a release like a GitHub
 webhook. Open `/console/`. Root modules may declare `variable "environment"`
 to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
 
+## Pipeline as code (`.oprelease.yml`)
+
+Developers describe a release in one file in their repository: trigger,
+variables per environment, Terraform workspaces and their order, checks,
+OPA policies, a cost budget, predefined catalog modules and post-deploy
+monitoring with automatic rollback. A JSON Schema is served at
+`/schema/oprelease.json` for editor autocomplete, and the console's
+Pipelines tab validates the file and shows each stage. Reference:
+[docs/PIPELINE.md](docs/PIPELINE.md).
+
 ## Release graph (Explorer)
 
 Oprelease keeps a connected model of everything it knows: repositories,
