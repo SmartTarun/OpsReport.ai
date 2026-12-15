@@ -201,24 +201,28 @@ async function viewAudit() {
 }
 
 // ---------- Shell ----------
+// Navigation follows a Forward Deployed Engineer's day.
 const routes = [
-  ["environments", "Environments", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases],
-  ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Explorer", () => viewExplorer("")], ["audit", "Audit", viewAudit],
+  ["home", "My day", () => viewHome()], ["engagements", "Engagements", () => viewEngagements("")],
+  ["environments", "Deployments", viewEnvironments], ["approvals", "Sign-offs", viewApprovals], ["releases", "Releases", viewReleases],
+  ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data", () => viewExplorer("")], ["audit", "Evidence", viewAudit],
 ];
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
-  document.getElementById("nav").replaceChildren(...routes.map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
+  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => features.engagements || (k !== "home" && k !== "engagements")).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
     k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
     h("a", { href: "/" }, "Runs"));
 }
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean);
-  const top = parts[0] || "environments";
+  const top = parts[0] || (features.engagements ? "home" : "environments");
   renderNav(top);
   $main.className = "";
   try {
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
+    else if (top === "engagements" && parts[1]) await viewEngagement(decodeURIComponent(parts[1]), parts[2]);
+    else if (top === "engagements") await viewEngagements(query);
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
     else if (top === "explorer") await viewExplorer(query);
     else if (top === "modules") await viewModules(query);

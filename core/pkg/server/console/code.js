@@ -87,16 +87,31 @@ async function filesView(body, repo, ref, info, q, link) {
   monaco.editor.setTheme("vs-dark");
 
   const toolbar = h("div", { class: "ctool" });
+  const activity = h("div", { class: "activity" });
   const explorer = h("div", { class: "explorer" });
   const tabs = h("div", { class: "tabs" });
+  const crumbs = h("div", { class: "crumbs" });
   const editorEl = h("div", { class: "editor" });
+  const problemsEl = h("div", { class: "problems", style: "display:none" });
   const status = h("div", { class: "statusbar" });
-  body.append(h("div", { class: "codewrap" }, toolbar, h("div", { class: "codemain" }, explorer, h("div", { class: "edcol" }, tabs, editorEl)), status));
+  body.append(h("div", { class: "codewrap" }, toolbar, h("div", { class: "codemain" }, activity, explorer,
+    h("div", { class: "edcol" }, tabs, crumbs, editorEl, problemsEl)), status));
+  w.side = w.side || "explorer";
+  w.problems = w.problems || new Map(); // path -> [{line, message}]
 
   w.editor && w.editor.dispose(); w.diff && w.diff.dispose(); w.diff = null;
   w.editor = monaco.editor.create(editorEl, { theme: "vs-dark", automaticLayout: true, fontSize: 13, minimap: { enabled: innerWidth > 800 }, lineNumbersMinChars: innerWidth > 800 ? 5 : 3,
     scrollBeyondLastLine: false, renderWhitespace: "selection", tabSize: 2 });
   w.editor.onDidChangeCursorPosition(() => renderStatus());
+  w.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP, () => palette(">"));
+  w.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => palette(""));
+  w.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF, () => showSide("search"));
+  w.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { if (w.dirtyCount()) showSide("scm"); });
+  const onKey = (e) => {
+    if (!document.body.contains(body)) return document.removeEventListener("keydown", onKey);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") { e.preventDefault(); palette(e.shiftKey ? ">" : ""); }
+  };
+  document.addEventListener("keydown", onKey);
 
   async function original(path) {
     if (!w.originals.has(path)) {
@@ -105,7 +120,7 @@ async function filesView(body, repo, ref, info, q, link) {
     }
     return w.originals.get(path);
   }
-  async function open(path) {
+  async function open(path, line) {
     let model = w.models.get(path);
     if (!model) {
       const text = w.edits.has(path) ? w.edits.get(path) : (await original(path));
@@ -114,16 +129,32 @@ async function filesView(body, repo, ref, info, q, link) {
       model.onDidChangeContent(() => {
         const v = model.getValue();
         if (v === w.originals.get(path)) w.edits.delete(path); else w.edits.set(path, v);
-        renderTabs(); renderExplorer(); renderToolbar(); renderStatus();
+        renderTabs(); renderSide(); renderToolbar(); renderStatus();
+        if (isPipeline(path)) { clearTimeout(model.vt); model.vt = setTimeout(() => validate(path, model), 400); }
       });
       w.models.set(path, model);
+      if (isPipeline(path)) validate(path, model);
     }
     if (!w.open.includes(path)) w.open.push(path);
     w.active = path;
     w.editor.setModel(model);
     w.editor.focus();
     history.replaceState(null, "", link({ view: "files", file: path }));
-    renderTabs(); renderExplorer(); renderStatus();
+    renderTabs(); renderSide(); renderStatus();
+    if (line) { w.editor.revealLineInCenter(line); w.editor.setPosition({ lineNumber: line, column: 1 }); }
+  }
+  const isPipeline = (p) => p === ".oprelease.yml" || p.endsWith("/.oprelease.yml") || p === ".oprelease.yaml";
+  // Inline validation of the pipeline file against the server's schema and
+  // rules (the same checks a push runs), shown as editor markers.
+  async function validate(path, model) {
+    try {
+      const v = await api("/api/pipeline/validate", { method: "POST", body: { content: model.getValue() } });
+      const ps = (v.problems || []).map((p) => ({ line: p.line || 1, message: (p.path && p.path !== "$" ? p.path + ": " : "") + p.message }));
+      w.problems.set(path, ps);
+      if (!model.isDisposed()) monaco.editor.setModelMarkers(model, "oprelease", ps.map((p) => ({ severity: monaco.MarkerSeverity.Error, message: p.message,
+        startLineNumber: p.line, endLineNumber: p.line, startColumn: 1, endColumn: model.getLineMaxColumn(Math.min(p.line, model.getLineCount())) })));
+      renderStatus(); renderProblems();
+    } catch { /* validation is advisory in the editor */ }
   }
   function close(path) {
     w.open = w.open.filter((p) => p !== path);
@@ -160,7 +191,7 @@ async function filesView(body, repo, ref, info, q, link) {
     walk(tree(), "", 0);
     const del = [...w.deleted].map((f) => h("div", { class: "trow file del", style: "padding-left:20px", title: f }, h("span", { class: "fico" }, "●"), f, h("span", { class: "flag" }, "D")));
     explorer.replaceChildren(
-      h("div", { class: "exhead" }, h("span", {}, "EXPLORER"),
+      h("div", { class: "exhead" }, h("span", {}, "EXPLORER · " + repo.name.toUpperCase()),
         h("span", {}, h("button", { class: "icon", title: "New file", onclick: newFile }, "+"),
           h("button", { class: "icon", title: "Delete open file", disabled: !w.active, onclick: delFile }, "🗑"))),
       ...rows, ...del);
@@ -183,13 +214,139 @@ async function filesView(body, repo, ref, info, q, link) {
     close(p); const m = w.models.get(p); if (m) { m.dispose(); w.models.delete(p); }
     w.edits.delete(p);
     if (w.files.includes(p)) w.deleted.add(p);
-    renderExplorer(); renderToolbar(); renderStatus();
+    renderSide(); renderToolbar(); renderStatus();
   }
   function renderTabs() {
     tabs.replaceChildren(...w.open.map((p) => h("div", { class: "tab" + (p === w.active ? " on" : ""), onclick: () => open(p), title: p },
       h("span", { class: "fico " + langOf(p) }, "●"), p.split("/").pop(), w.edits.has(p) ? h("span", { class: "dot" }, "●") : null,
       h("span", { class: "x", onclick: (e) => { e.stopPropagation(); close(p); } }, "×"))));
-    if (!w.open.length) tabs.append(h("div", { class: "tab hint" }, "Open a file from the explorer"));
+    if (!w.open.length) tabs.append(h("div", { class: "tab hint" }, "Open a file from the explorer, or press Ctrl+P"));
+    crumbs.replaceChildren(...(w.active ? [repo.name, ...w.active.split("/")] : [repo.name]).flatMap((c, i, a) => [h("span", { class: i === a.length - 1 ? "on" : "" }, c), i < a.length - 1 ? h("span", { class: "sep" }, "›") : null]).filter(Boolean));
+  }
+  // ---------- activity bar and side panels ----------
+  const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"]];
+  function showSide(k) { w.side = k; renderSide(); if (k === "search") explorer.querySelector("input")?.focus(); }
+  function renderActivity() {
+    const n = w.dirtyCount();
+    activity.replaceChildren(...ACT.map(([k, ico, t]) => h("button", { class: "act" + (w.side === k ? " on" : ""), title: t, onclick: () => showSide(k) }, ico,
+      k === "scm" && n ? h("span", { class: "actbadge" }, n) : null)), h("div", { class: "grow" }),
+      h("button", { class: "act", title: "Command palette (Ctrl+Shift+P)", onclick: () => palette(">") }, "⌘"));
+  }
+  function renderSide() {
+    renderActivity();
+    if (w.side === "search") return renderSearch();
+    if (w.side === "scm") return renderSCM();
+    if (w.side === "pipeline") return renderPipelinePanel();
+    renderExplorer();
+  }
+  async function textOf(p) { return w.edits.has(p) ? w.edits.get(p) : original(p).catch(() => null); }
+  function renderSearch() {
+    const input = h("input", { class: "newfile", placeholder: "Search", value: w.query || "" });
+    const res = h("div", {});
+    const run = async () => {
+      w.query = input.value;
+      const q = input.value.toLowerCase();
+      if (q.length < 2) return res.replaceChildren();
+      res.replaceChildren(h("div", { class: "trow mute" }, "Searching…"));
+      const files = [...new Set([...w.files.filter((f) => !w.deleted.has(f)), ...w.edits.keys()])].slice(0, 400);
+      const out = []; let hits = 0;
+      for (const f of files) {
+        const t = await textOf(f);
+        if (t == null || t.length > 1 << 20) continue;
+        const lines = t.split("\n"), found = [];
+        lines.forEach((l, i) => { if (l.toLowerCase().includes(q) && found.length < 20) found.push([i + 1, l.trim()]); });
+        if (!found.length) continue;
+        hits += found.length;
+        out.push(h("div", { class: "trow file", onclick: () => open(f, found[0][0]), title: f }, h("span", { class: "fico " + langOf(f) }, "●"), f, h("span", { class: "flag" }, found.length)),
+          ...found.map(([n, l]) => h("div", { class: "trow hitline", onclick: () => open(f, n) }, h("span", { class: "mute" }, n), l.slice(0, 80))));
+      }
+      res.replaceChildren(h("div", { class: "exhead" }, h("span", {}, `${hits} results in ${out.filter((x) => x.classList.contains("file")).length} files`)), ...out);
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+    explorer.replaceChildren(h("div", { class: "exhead" }, h("span", {}, "SEARCH")), input, res);
+    if (w.query) run();
+    input.focus();
+  }
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+  function renderSCM() {
+    const changes = [...[...w.edits.keys()].map((p) => [p, w.files.includes(p) ? "M" : "U"]), ...[...w.deleted].map((p) => [p, "D"])].sort();
+    const msg = h("textarea", { class: "newfile scmmsg", rows: 3, placeholder: `Message (commit to ${ref})` });
+    const commit = async () => {
+      if (!msg.value.trim()) return toast("Write a commit message");
+      try {
+        const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: Object.fromEntries(w.edits), deletes: [...w.deleted] } });
+        toast(`Committed ${short(r.sha, 8)}. A release was started.`); w.dispose(); ws = null; route();
+      } catch (e) { toast(e.message); }
+    };
+    fill(explorer, h("div", { class: "exhead" }, h("span", {}, "SOURCE CONTROL")),
+      h("div", { class: "trow mute" }, "⑂ " + ref + " · " + short(w.head, 8)), msg,
+      h("div", { class: "scmbtns" }, h("button", { class: "primary", disabled: !changes.length, onclick: commit }, "✓ Commit"),
+        h("button", { disabled: !changes.length, onclick: () => commitPanel(body, repo, ref, w, () => route()) }, "Review diff")),
+      h("div", { class: "exhead" }, h("span", {}, `CHANGES (${changes.length})`), changes.length ? h("button", { class: "icon", title: "Discard all", onclick: discard }, "↺") : null),
+      ...changes.map(([p, k]) => h("div", { class: "trow file", title: p, onclick: () => k !== "D" && open(p) }, h("span", { class: "fico " + langOf(p) }, "●"), p.split("/").pop(),
+        h("span", { class: "mute small" }, p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ""), h("span", { class: "flag " + k }, k))),
+      changes.length ? null : h("div", { class: "trow mute" }, "No changes. Edit a file to start."),
+      h("div", { class: "trow mute small", style: "white-space:normal" }, "A commit to a release branch starts a release: checks, plan, signed bundle, approvals, apply."));
+  }
+  function renderPipelinePanel() {
+    const files = [...new Set([...w.files, ...w.edits.keys()])].filter(isPipeline);
+    fill(explorer, h("div", { class: "exhead" }, h("span", {}, "PIPELINE")),
+      ...(files.length ? files.map((f) => { const ps = w.problems.get(f); return h("div", {}, h("div", { class: "trow file", onclick: () => open(f) }, h("span", { class: "fico yaml" }, "●"), f,
+        h("span", { class: "flag " + (ps && ps.length ? "D" : "A") }, ps ? (ps.length ? ps.length + " ✕" : "✓") : "…")),
+        ...(ps || []).map((p) => h("div", { class: "trow hitline", onclick: () => open(f, p.line) }, h("span", { class: "mute" }, p.line), p.message.slice(0, 90)))); })
+        : [h("div", { class: "trow mute", style: "white-space:normal" }, "No .oprelease.yml yet."), h("button", { class: "newfile", onclick: () => palette(">", "Create .oprelease.yml") }, "Create .oprelease.yml from the template")]),
+      h("div", { class: "trow mute small", style: "white-space:normal" }, "Checked live against the same schema and rules a push uses."),
+      h("a", { class: "trow", href: link({ view: "pipelines" }) }, "Open the pipeline view →"));
+    for (const f of files) if (!w.problems.has(f)) textOf(f).then((t) => { if (t != null) api("/api/pipeline/validate", { method: "POST", body: { content: t } }).then((v) => {
+      w.problems.set(f, (v.problems || []).map((p) => ({ line: p.line || 1, message: (p.path && p.path !== "$" ? p.path + ": " : "") + p.message }))); if (w.side === "pipeline") renderPipelinePanel(); renderStatus();
+    }).catch(() => {}); });
+  }
+  function renderProblems() {
+    const all = [...w.problems.entries()].flatMap(([f, ps]) => ps.map((p) => [f, p]));
+    problemsEl.replaceChildren(h("div", { class: "exhead" }, h("span", {}, `PROBLEMS (${all.length})`), h("button", { class: "icon", onclick: () => { problemsEl.style.display = "none"; } }, "×")),
+      ...all.map(([f, p]) => h("div", { class: "trow", onclick: () => open(f, p.line) }, h("span", { style: "color:#f48771" }, "✕"), p.message, h("span", { class: "mute" }, `${f}:${p.line}`))));
+  }
+  // ---------- command palette ----------
+  function palette(prefix, preset) {
+    const input = h("input", { class: "palin", value: preset ? "" : prefix, placeholder: "Type a file name, or > for commands" });
+    const list = h("div", { class: "pallist" });
+    const tmpl = async () => {
+      const v = await api(`/api/repos/${repo.owner}/${repo.name}/pipeline?ref=${encodeURIComponent(ref)}`).catch(() => ({}));
+      const p = ".oprelease.yml";
+      if (w.files.includes(p) || w.edits.has(p)) return open(p);
+      w.originals.set(p, ""); w.edits.set(p, v.template || "version: 1\n"); open(p);
+    };
+    const cmds = [
+      ["Go to file…", () => palette("")], ["Search in files", () => showSide("search")], ["Source control: commit changes", () => showSide("scm")],
+      ["Review changes (diff)", () => w.dirtyCount() && commitPanel(body, repo, ref, w, () => route())], ["Discard all changes", discard],
+      ["New file", () => { showSide("explorer"); newFile(); }], ["Create .oprelease.yml", tmpl], ["Pipeline: check .oprelease.yml", () => showSide("pipeline")],
+      ["Show problems", () => { renderProblems(); problemsEl.style.display = ""; }], ["Toggle minimap", () => w.editor.updateOptions({ minimap: { enabled: !w.editor.getOption(monaco.editor.EditorOption.minimap).enabled } })],
+      ["Format document", () => w.editor.getAction("editor.action.formatDocument")?.run()], ["Find and replace", () => w.editor.getAction("editor.action.startFindReplaceAction")?.run()],
+      ...info.branches.filter((b) => b.name !== ref).map((b) => [`Switch branch: ${b.name}`, () => { if (w.dirtyCount()) return toast("Commit or discard first"); location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" }); }]),
+      ["Open pipeline view", () => (location.hash = link({ view: "pipelines" }))], ["Open commits", () => (location.hash = link({ view: "commits" }))],
+    ];
+    let sel = 0, items = [];
+    const draw = () => {
+      const v = input.value;
+      if (v.startsWith(">")) { const q = v.slice(1).trim().toLowerCase(); items = cmds.filter(([t]) => t.toLowerCase().includes(q)).map(([t, fn]) => [t, "", fn]); }
+      else { const q = v.toLowerCase(); items = [...new Set([...w.files, ...w.edits.keys()])].filter((f) => !w.deleted.has(f) && f.toLowerCase().includes(q)).slice(0, 50)
+        .map((f) => [f.split("/").pop(), f, () => open(f)]); }
+      sel = Math.min(sel, Math.max(0, items.length - 1));
+      fill(list, ...items.map(([t, d], i) => h("div", { class: "palitem" + (i === sel ? " on" : ""), onmousedown: (e) => { e.preventDefault(); pick(i); } }, t, d ? h("span", { class: "mute" }, d) : null)),
+        items.length ? null : h("div", { class: "palitem mute" }, "No match"));
+    };
+    const close_ = () => { ov.remove(); w.editor.focus(); };
+    const pick = (i) => { const it = items[i]; close_(); if (it) it[2](); };
+    input.addEventListener("input", () => { sel = 0; draw(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") close_();
+      else if (e.key === "ArrowDown") { sel = Math.min(sel + 1, items.length - 1); draw(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+      else if (e.key === "Enter") pick(sel);
+    });
+    const ov = h("div", { class: "palov", onmousedown: (e) => { if (e.target === ov) close_(); } }, h("div", { class: "pal" }, input, list));
+    document.body.append(ov); draw(); input.focus();
+    if (preset) { input.value = ">" + preset; draw(); }
   }
   function renderToolbar() {
     const n = w.dirtyCount();
@@ -203,15 +360,18 @@ async function filesView(body, repo, ref, info, q, link) {
   function discard() {
     for (const p of w.edits.keys()) { const m = w.models.get(p); if (m && w.originals.get(p) != null) m.setValue(w.originals.get(p)); }
     for (const p of [...w.edits.keys()]) if (!w.files.includes(p)) { close(p); w.models.get(p)?.dispose(); w.models.delete(p); }
-    w.edits.clear(); w.deleted.clear(); renderExplorer(); renderTabs(); renderToolbar(); renderStatus();
+    w.edits.clear(); w.deleted.clear(); renderSide(); renderTabs(); renderToolbar(); renderStatus();
   }
   function renderStatus() {
     const pos = w.editor.getPosition(), m = w.active ? w.models.get(w.active) : null;
-    status.replaceChildren(...[h("span", {}, "⑂ " + ref), h("span", {}, short(w.head, 8)), h("span", { class: "grow" }, w.dirtyCount() ? `${w.dirtyCount()} pending change(s)` : "clean"),
-      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, m.getLanguageId()) : null,
-      h("span", {}, "Commits start a release")].filter(Boolean));
+    const np = [...w.problems.values()].reduce((a, ps) => a + ps.length, 0);
+    status.replaceChildren(...[h("span", { class: "sbtn", onclick: () => palette(">", "Switch branch") }, "⑂ " + ref + (w.dirtyCount() ? "*" : "")), h("span", {}, short(w.head, 8)),
+      h("span", { class: "sbtn", title: "Problems", onclick: () => { renderProblems(); problemsEl.style.display = problemsEl.style.display ? "" : "none"; } }, `✕ ${np}`),
+      h("span", { class: "grow" }, w.dirtyCount() ? `${w.dirtyCount()} pending change(s)` : ""),
+      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Oprelease pipeline" : m.getLanguageId()) : null,
+      h("span", { class: "sbrand" }, "◆ Oprelease")].filter(Boolean));
   }
-  renderToolbar(); renderExplorer(); renderTabs(); renderStatus();
+  renderToolbar(); renderSide(); renderTabs(); renderStatus();
   const want = q.get("file") || (w.active && (w.files.includes(w.active) || w.edits.has(w.active)) ? w.active : w.files.find((f) => /readme/i.test(f)) || w.files[0]);
   if (want) { want.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, ""); await open(want); }
 }

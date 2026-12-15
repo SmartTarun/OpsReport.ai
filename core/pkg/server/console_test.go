@@ -13,8 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
@@ -33,6 +35,7 @@ type console struct {
 	eng   *pipeline.Engine
 	repos *gitserver.Server
 	graph *graphsync.Syncer
+	es    *engagements.Service
 }
 
 func setupConsole(t *testing.T) *console {
@@ -59,12 +62,18 @@ func setupConsole(t *testing.T) *console {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { g.Close() })
-	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys}}
+	es, err := engagements.Open(filepath.Join(dir, "engagements"), s, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys, Engagements: es}}
+	cat := &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}
+	as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: cat.List}
 	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
-		Modules: &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}, ModulesRepo: "platform/modules"}))
+		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as}))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
-	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs}
+	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es}
 }
 
 // call does an authenticated API request as user and decodes the reply.
@@ -258,7 +267,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView",
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {
