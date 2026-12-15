@@ -174,6 +174,7 @@ async function filesView(body, repo, ref, info, q, link) {
     return root;
   }
   function renderExplorer() {
+    explorer.dataset.panel = "";
     const rows = [];
     const walk = (node, prefix, depth) => {
       for (const [d, child] of [...node.dirs.entries()].sort()) {
@@ -225,16 +226,18 @@ async function filesView(body, repo, ref, info, q, link) {
   }
   // ---------- activity bar and side panels ----------
   const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"]];
-  function showSide(k) { w.side = k; renderSide(); if (k === "search") explorer.querySelector("input")?.focus(); }
+  function showSide(k) { w.side = k; renderSide(true); if (k === "search") explorer.querySelector("input")?.focus(); }
   function renderActivity() {
     const n = w.dirtyCount();
     activity.replaceChildren(...ACT.map(([k, ico, t]) => h("button", { class: "act" + (w.side === k ? " on" : ""), title: t, onclick: () => showSide(k) }, ico,
       k === "scm" && n ? h("span", { class: "actbadge" }, n) : null)), h("div", { class: "grow" }),
       h("button", { class: "act", title: "Command palette (Ctrl+Shift+P)", onclick: () => palette(">") }, "⌘"));
   }
-  function renderSide() {
+  // Edits re-render the side panel (change badges, SCM list). The search
+  // panel keeps its input and results, and never takes focus from the editor.
+  function renderSide(opening) {
     renderActivity();
-    if (w.side === "search") return renderSearch();
+    if (w.side === "search") return opening || explorer.dataset.panel !== "search" ? renderSearch() : undefined;
     if (w.side === "scm") return renderSCM();
     if (w.side === "pipeline") return renderPipelinePanel();
     renderExplorer();
@@ -264,11 +267,12 @@ async function filesView(body, repo, ref, info, q, link) {
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
     explorer.replaceChildren(h("div", { class: "exhead" }, h("span", {}, "SEARCH")), input, res);
+    explorer.dataset.panel = "search";
     if (w.query) run();
-    input.focus();
   }
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
   function renderSCM() {
+    explorer.dataset.panel = "";
     const changes = [...[...w.edits.keys()].map((p) => [p, w.files.includes(p) ? "M" : "U"]), ...[...w.deleted].map((p) => [p, "D"])].sort();
     const msg = h("textarea", { class: "newfile scmmsg", rows: 3, placeholder: `Message (commit to ${ref})` });
     const commit = async () => {
@@ -289,6 +293,7 @@ async function filesView(body, repo, ref, info, q, link) {
       h("div", { class: "trow mute small", style: "white-space:normal" }, "A commit to a release branch starts a release: checks, plan, signed bundle, approvals, apply."));
   }
   function renderPipelinePanel() {
+    explorer.dataset.panel = "";
     const files = [...new Set([...w.files, ...w.edits.keys()])].filter(isPipeline);
     fill(explorer, h("div", { class: "exhead" }, h("span", {}, "PIPELINE")),
       ...(files.length ? files.map((f) => { const ps = w.problems.get(f); return h("div", {}, h("div", { class: "trow file", onclick: () => open(f) }, h("span", { class: "fico yaml" }, "●"), f,
