@@ -383,3 +383,6 @@ func (c Catalog) Vendor(ctx context.Context, name, version, dest string) (Versio
 	}
 	return v, nil
 }
+
+// ParseHCL extracts the variables and outputs declared in Terraform source.
+func ParseHCL(src string) ([]Input, []string) { return parseHCL(src) }
