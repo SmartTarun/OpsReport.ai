@@ -1,1 +1,2 @@
 * text=auto eol=lf
+core/pkg/server/console/vendor/** linguist-vendored -diff

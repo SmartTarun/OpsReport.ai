@@ -104,9 +104,8 @@ func (m Manifest) Validate() error {
 		return invalid("metadata.createdAt must be RFC 3339 UTC with a Z suffix")
 	}
 
-	if len(m.Artifacts) == 0 {
-		return invalid("at least one artifact is required")
-	}
+	// Artifacts may be empty: an infrastructure-only release pins its
+	// Terraform inputs (state bindings) and no container images.
 	for i, a := range m.Artifacts {
 		if a.Name == "" || !digestRe.MatchString(a.Digest) {
 			return invalid("artifact %d: name and sha256 digest required", i)

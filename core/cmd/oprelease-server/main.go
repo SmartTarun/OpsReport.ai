@@ -17,14 +17,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
@@ -168,9 +177,38 @@ func run() error {
 			Services: splitList(env("OPRELEASE_LOCALSTACK_SERVICES", "s3,sqs,dynamodb"))}})
 	}
 
+	dataDir := env("OPRELEASE_DATA_DIR", "/var/lib/oprelease")
+	trust := dsse.NewKeyring(verifiers...)
+
+	// Environments and lifecycles (dev -> qa -> prod with signed approvals).
+	var lc *lifecycle.Service
+	if f := env("OPRELEASE_LIFECYCLE_FILE", ""); f != "" {
+		cfg := lifecycle.Example()
+		if f != "example" {
+			if cfg, err = lifecycle.LoadConfig(f); err != nil {
+				return err
+			}
+		}
+		if lc, err = lifecycle.Open(filepath.Join(dataDir, "lifecycle"), cfg, signer, trust); err != nil {
+			return err
+		}
+	}
+
+	// Pipeline files: the module catalog is a hosted repository (one folder
+	// per module, tags "<module>/v<version>"); prices are built in unless a
+	// table file is given; `run` checks need an explicit opt-in.
+	modulesRepo := env("OPRELEASE_MODULES_REPO", "platform/modules")
+	catalog := &modules.Catalog{Repo: filepath.Join(dataDir, "repos", filepath.FromSlash(modulesRepo)+".git"), GitBin: env("GIT_BIN", "git")}
+	var prices *cost.Table
+	if pf := os.Getenv("OPRELEASE_PRICES"); pf != "" {
+		if prices, err = cost.Load(pf); err != nil {
+			return err
+		}
+	}
 	eng, err := pipeline.New(pipeline.Config{
-		DataDir: env("OPRELEASE_DATA_DIR", "/var/lib/oprelease"),
-		Signer:  signer, Trust: dsse.NewKeyring(verifiers...),
+		Modules: catalog, Prices: prices, RunScripts: env("OPRELEASE_RUN_SCRIPTS", "false") == "true",
+		DataDir: dataDir, Lifecycle: lc,
+		Signer: signer, Trust: trust,
 		AWS: aws,
 		Backend: pipeline.Backend{Bucket: env("OPRELEASE_STATE_BUCKET", "oprelease-tfstate"),
 			LockTable: env("OPRELEASE_LOCK_TABLE", "oprelease-tflock"), Region: aws.Region},
@@ -196,8 +234,61 @@ func run() error {
 	go eng.Start(ctx)
 	go mon.Run(ctx)
 
+	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc,
+		Modules: catalog, ModulesRepo: modulesRepo}
+	// Built-in Git hosting: pushes start releases like GitHub webhooks.
+	if env("OPRELEASE_REPOS", "true") == "true" {
+		repos := &gitserver.Server{Root: filepath.Join(dataDir, "repos"), GitBin: env("GIT_BIN", "git"), BaseURL: baseURL}
+		repos.OnPush = server.PushToPipeline(eng, repos)
+		tk, err := gitserver.OpenTokens(filepath.Join(dataDir, "git-tokens.json"))
+		if err != nil {
+			return err
+		}
+		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
+	}
+	// FDE workspace: customer engagements, documents, business requirements
+	// and the engagement assistant on a local model (Ollama), so customer
+	// data never leaves the machine and there is no per-token cost.
+	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
+		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
+		if err != nil {
+			return err
+		}
+		opts.Engagements = es
+		as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: strings.TrimRight(baseURL, "/") + "/schema/oprelease.json"}
+		if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
+			as.LLM = assistant.Ollama{URL: env("OPRELEASE_AI_URL", "http://localhost:11434"), Model: m}
+		}
+		opts.Assistant = as
+	}
+	// Release graph: an embedded SQLite read model (no extra service to run,
+	// works air-gapped). The systems of record stay authoritative.
+	if env("OPRELEASE_GRAPH", "true") == "true" {
+		g, err := graph.Open(filepath.Join(dataDir, "graph.db"), graph.ReleaseSchema())
+		if err != nil {
+			return err
+		}
+		defer g.Close()
+		syncer := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: opts.Repos, Keys: trust, Engagements: opts.Engagements}}
+		kick := make(chan struct{}, 1)
+		poke := func() {
+			select {
+			case kick <- struct{}{}:
+			default:
+			}
+		}
+		if lc != nil {
+			lc.OnQueued(func(lifecycle.Deployment) { poke() })
+		}
+		if opts.Repos != nil {
+			next := opts.Repos.OnPush
+			opts.Repos.OnPush = func(p gitserver.Push) { next(p); poke() }
+		}
+		go syncer.Run(ctx, 10*time.Second, kick, logger.Printf)
+		opts.Graph, opts.GraphSync, opts.Reindex = g, syncer, poke
+	}
 	srv := &http.Server{Addr: env("OPRELEASE_ADDR", ":8080"), ReadHeaderTimeout: 10 * time.Second,
-		Handler: server.Handler(server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon})}
+		Handler: server.Handler(opts)}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

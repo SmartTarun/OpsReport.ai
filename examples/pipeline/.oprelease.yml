@@ -1,0 +1,96 @@
+# yaml-language-server: $schema=http://localhost:8080/schema/oprelease.json
+#
+# Oprelease pipeline for an infrastructure repository.
+# Stages run in a fixed, safe order and cannot be skipped:
+#   checks -> plan -> signed bundle (policy + cost gates) -> preflight
+#   -> approvals -> lease-locked apply -> verify -> known-good or rollback
+# Approvals are set on the environment by the platform team, not here.
+version: 1
+name: payments-infra
+
+trigger:
+  branches: [main, "release/*"]
+  paths: ["infra/**", "policies/**", ".oprelease.yml"]
+
+variables:                      # TF_VAR_* everywhere
+  region: us-east-1
+  tags: {team: payments, cost_center: "4410"}
+
+artifacts:                      # images released with the infrastructure
+  - name: payments-api
+    image: ghcr.io/acme/payments-api@sha256:4f1c3a1e0b6f2d9c8a7b6e5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a291
+
+modules:                        # predefined, versioned modules (Modules page)
+  - name: vpc
+    version: 1.2.0
+  - name: rds-postgres
+    version: 0.4.0
+
+workspaces:                     # applied in dependency order, one lease each
+  - name: network
+    dir: infra/network
+  - name: database
+    dir: infra/database
+    dependsOn: [network]
+  - name: app
+    dir: infra/app
+    dependsOn: [network, database]
+
+checks:
+  - name: Terraform format
+    terraform: fmt
+  - name: Terraform validate
+    terraform: validate
+  - name: Terraform tests
+    run: terraform -chdir=infra/app test
+    timeout: 15m
+
+policies:                       # OPA; each result is a signed attestation
+  dir: policies
+  rules:
+    - id: security.baseline
+      category: security
+      query: data.oprelease.security.deny
+    - id: network.no-public-exposure
+      category: network
+      query: data.oprelease.network.deny
+    - id: cost.guardrails
+      category: cost
+      query: data.oprelease.cost.deny
+
+cost:                           # built-in estimate, sealed as cost.budget
+  maxIncrease: 250              # USD per month, per change
+  monthlyLimit: 2000
+
+monitoring:                     # unhealthy in the window -> automatic rollback
+  window: 3m
+  interval: 10s
+  consecutive: 3
+  probes:
+    - name: API health
+      type: http
+      url: https://payments.example.com/healthz
+    - name: 5xx rate under 1%
+      type: prometheus
+      url: http://prometheus.monitoring:9090
+      query: sum(rate(http_requests_total{service="payments",code=~"5.."}[5m])) / sum(rate(http_requests_total{service="payments"}[5m]))
+      max: 0.01
+    - name: p95 latency under 300ms
+      type: prometheus
+      url: http://prometheus.monitoring:9090
+      query: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="payments"}[5m])))
+      max: 0.3
+
+environments:
+  dev:
+    variables: {instance_type: t3.small, db_class: db.t3.micro, multi_az: false}
+    cost: {monthlyLimit: 300}
+  qa:
+    variables: {instance_type: t3.medium, db_class: db.t3.small, multi_az: false}
+  prod:
+    variables: {instance_type: m5.large, db_class: db.m5.large, multi_az: true}
+    cost: {maxIncrease: 500, monthlyLimit: 6000, denyUnpriced: true}
+    probes:
+      - name: Orders queue reachable
+        type: sqs_queue
+        queue: payments-orders
