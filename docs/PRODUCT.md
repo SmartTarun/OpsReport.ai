@@ -47,6 +47,8 @@ lock-recovery where state is touched) and screenshots.
 |---|-------|---------|----------------------------|
 | 0 | Commit-to-infra flow (PR 1) | Community | Push -> plan -> signed bundle -> lease-locked apply -> verify -> rollback, green on LocalStack |
 | 1 | **Environments, lifecycles, signed approvals, built-in repos, console** (this slice) | Community | Push to a hosted repo deploys dev; QA/Prod need N distinct signed approvals; self-approval refused; out-of-order promotion refused; changed config refused; tampered approvals/audit detected; console screens for environments, approvals, releases, repositories, audit |
+| 1b | **Code view for built-in repos** (VS Code style) | Community | Repo sidebar: Files, Commits, Pushes, Branches, Tags; explorer, tabs and Monaco editor (vendored, works offline, HCL/YAML/Rego/Go/... highlighting); edit, add and delete files and commit from the browser (atomic, refused if the branch moved, starts a release like a push); commit diffs; push log linked to releases |
+| 1c | Pull requests, security scans, review stats, test results | Community: PRs, secret/dependency scanning, test results; Enterprise: org-wide review metrics | Open a PR between branches with a diff, comments and a merge that starts a release; scan pushes for secrets and vulnerable providers/modules and block the release on findings; show terraform test / policy test results per release |
 | 2 | Variables and secrets per environment | Community (vault backends Enterprise) | Env-scoped values injected as TF_VAR_*; secrets encrypted at rest, never in bundles, logs or argv; bundle records only value digests |
 | 3 | Sites and fleet inventory | Community: sites; Enterprise: fleet waves, tenancy | Model customers/sites as environments with tags; promote a release across a wave of sites with a stop-on-failure policy |
 | 4 | Offline / air-gapped release bundles | Community | Export a signed bundle (plans, providers, policies) to a file, import and verify on a disconnected site, apply with the same lock and rollback guarantees |
@@ -61,6 +63,12 @@ Community (Apache-2.0); anything that governs many teams or tenants is
 Enterprise. Features never move from Community to Enterprise.
 
 ## Changelog
+
+### Slice 1b (unreleased)
+- Console code view: Files (explorer, tabs, Monaco editor), Commits (diffs), Pushes, Branches, Tags.
+- `gitserver.Commit`: browser commits on a private index with compare-and-swap on the branch; `Show`, `TreeAll`, `Pushes`, `Tags`.
+- Monaco 0.58 vendored under `core/pkg/server/console/vendor/monaco` (rebuild with `scripts/build-monaco.sh`).
+- CSP allows same-origin stylesheets and blob workers (Monaco).
 
 ### Slice 1 (unreleased)
 - `core/pkg/lifecycle`: environments, lifecycles, releases, deployments; same-config promotion; auto-promote; idempotent and restart-safe; hash-chained audit journal.

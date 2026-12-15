@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -190,6 +191,69 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, http.StatusOK, es)
 		})
+		api("GET /api/repos/{owner}/{name}/files", func(w http.ResponseWriter, r *http.Request) {
+			fs, err := rp.TreeAll(r.Context(), r.PathValue("owner"), r.PathValue("name"), r.URL.Query().Get("ref"))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, fs)
+		})
+		api("GET /api/repos/{owner}/{name}/commits", func(w http.ResponseWriter, r *http.Request) {
+			n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+			cs, err := rp.Log(r.Context(), r.PathValue("owner"), r.PathValue("name"), r.URL.Query().Get("ref"), n)
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, cs)
+		})
+		api("GET /api/repos/{owner}/{name}/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+			d, err := rp.Show(r.Context(), r.PathValue("owner"), r.PathValue("name"), r.PathValue("sha"))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, d)
+		})
+		// Web editor commit. The branch moves only if it is still at
+		// "parent" (409 otherwise), and the commit starts a release exactly
+		// like a push.
+		api("POST /api/repos/{owner}/{name}/commits", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Branch  string            `json:"branch"`
+				Parent  string            `json:"parent"`
+				Message string            `json:"message"`
+				Writes  map[string]string `json:"writes"`
+				Deletes []string          `json:"deletes"`
+			}
+			if !decodeN(w, r, &in, gitserver.MaxEditBytes+(1<<20)) {
+				return
+			}
+			sha, err := rp.Commit(r.Context(), gitserver.CommitRequest{Owner: r.PathValue("owner"), Name: r.PathValue("name"),
+				Branch: in.Branch, Parent: in.Parent, Author: login(r), Message: in.Message, Writes: in.Writes, Deletes: in.Deletes})
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusCreated, map[string]string{"sha": sha})
+		})
+		api("GET /api/repos/{owner}/{name}/pushes", func(w http.ResponseWriter, r *http.Request) {
+			ps, err := rp.Pushes(r.Context(), r.PathValue("owner"), r.PathValue("name"), 100)
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, ps)
+		})
+		api("GET /api/repos/{owner}/{name}/tags", func(w http.ResponseWriter, r *http.Request) {
+			ts, err := rp.Tags(r.Context(), r.PathValue("owner"), r.PathValue("name"))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusOK, ts)
+		})
 		api("GET /api/repos/{owner}/{name}/blob", func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
 			b, err := rp.Blob(r.Context(), r.PathValue("owner"), r.PathValue("name"), q.Get("ref"), q.Get("path"))
@@ -265,8 +329,10 @@ func jsonOnly(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+func decode(w http.ResponseWriter, r *http.Request, v any) bool { return decodeN(w, r, v, 64<<10) }
+
+func decodeN(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("invalid JSON body: "+err.Error()))
@@ -300,8 +366,12 @@ func gitCode(err error) int {
 	switch {
 	case errors.Is(err, gitserver.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef):
+	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef), errors.Is(err, gitserver.ErrEmptyCommit):
 		return http.StatusBadRequest
+	case errors.Is(err, gitserver.ErrStale):
+		return http.StatusConflict
+	case errors.Is(err, gitserver.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
 	}
 	return http.StatusInternalServerError
 }

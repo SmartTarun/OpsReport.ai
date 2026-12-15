@@ -186,35 +186,6 @@ async function tokensCard() {
       h("td", { class: "small mute" }, t.lastUsedAt ? "used " + when(t.lastUsedAt) : "never used"), h("td", {}, h("button", { class: "danger", onclick: () => revoke(t.id) }, "Revoke"))))) : null);
 }
 
-async function viewRepo(owner, name, rest) {
-  const params = new URLSearchParams(rest || "");
-  const ref = params.get("ref") || "", path = params.get("path") || "";
-  const d = await api(`/api/repos/${owner}/${name}${ref ? "?ref=" + encodeURIComponent(ref) : ""}`);
-  const r = d.repo, cur = d.ref;
-  const header = h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, r.fullName),
-    h("select", { onchange: (e) => (location.hash = `#/repos/${r.fullName}?ref=${encodeURIComponent(e.target.value)}`) },
-      ...(d.branches.length ? d.branches : [{ name: cur }]).map((b) => h("option", { value: b.name, selected: b.name === cur }, b.name)))),
-    h("div", { class: "small", style: "margin-top:8px" }, "Clone: ", h("code", {}, r.cloneUrl)));
-  if (r.empty) return page(r.fullName, "Empty repository. Push to it to start your first release.", header,
-    h("div", { class: "card" }, h("pre", {}, `git remote add oprelease ${r.cloneUrl}\ngit push oprelease ${r.defaultBranch}\n# username: ${me}, password: a personal access token (Repositories page)`)));
-  let content;
-  if (params.get("file")) {
-    const b = await api(`/api/repos/${owner}/${name}/blob?ref=${encodeURIComponent(cur)}&path=${encodeURIComponent(params.get("file"))}`);
-    content = h("div", { class: "card" }, h("b", {}, b.path), b.binary ? h("p", { class: "mute" }, "Binary file") : h("pre", {}, b.content));
-  } else {
-    const tree = await api(`/api/repos/${owner}/${name}/tree?ref=${encodeURIComponent(cur)}&path=${encodeURIComponent(path)}`);
-    const link = (p, file) => `#/repos/${r.fullName}?ref=${encodeURIComponent(cur)}&${file ? "file" : "path"}=${encodeURIComponent(p)}`;
-    const up = path ? h("tr", {}, h("td", {}, h("a", { href: link(path.split("/").slice(0, -1).join("/")) }, ".."))) : null;
-    content = h("div", { class: "card" }, h("b", {}, "/" + path), h("table", {}, up, ...tree.map((e) => {
-      const p = path ? path + "/" + e.name : e.name;
-      return h("tr", {}, h("td", {}, e.type === "tree" ? "📁 " : "📄 ", h("a", { href: link(p, e.type !== "tree") }, e.name)), h("td", { class: "small mute" }, e.type === "blob" ? e.size + " B" : ""));
-    })));
-  }
-  const commits = h("div", { class: "card" }, h("b", {}, "Commits on " + cur), h("table", {}, ...d.commits.map((c) =>
-    h("tr", {}, h("td", {}, h("code", {}, short(c.sha, 8))), h("td", { class: "grow" }, c.subject), h("td", { class: "small mute" }, c.author), h("td", { class: "small mute" }, when(c.date))))));
-  page(r.fullName, "Hosted repository", header, content, commits);
-}
-
 // ---------- Audit ----------
 async function viewAudit() {
   if (!features.lifecycles) return page("Audit trail", "Lifecycles are not enabled on this server.");
@@ -245,9 +216,10 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   const top = parts[0] || "environments";
   renderNav(top);
+  $main.className = "";
   try {
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
-    else if (top === "repos" && parts[2]) await viewRepo(parts[1], parts[2], query);
+    else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
     else await (routes.find((r) => r[0] === top) || routes[0])[2]();
     if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge(i.filter((x) => x.canDecide).length)).catch(() => {});
   } catch (e) { page("Something went wrong", e.message); }

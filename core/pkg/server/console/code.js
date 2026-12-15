@@ -1,0 +1,326 @@
+// Oprelease code view: a VS Code-style workspace for hosted repositories.
+// Repo sidebar (Files, Commits, Pushes, Branches, Tags), explorer tree, tabs,
+// Monaco editor (vendored, works offline), diff view and a commit panel.
+// Uses h(), api(), toast(), short(), when(), chip() from app.js. Every value
+// from the API goes through textContent or Monaco models, never innerHTML.
+"use strict";
+
+const LANG = { tf: "hcl", tfvars: "hcl", hcl: "hcl", yaml: "yaml", yml: "yaml", md: "markdown", sh: "shell", bash: "shell",
+  go: "go", py: "python", ini: "ini", toml: "ini", cfg: "ini", js: "javascript", mjs: "javascript", json: "javascript",
+  ts: "typescript", tsx: "typescript", sql: "sql", xml: "xml", rego: "go" };
+function langOf(path) {
+  const base = path.split("/").pop().toLowerCase();
+  if (base === "dockerfile" || base.endsWith(".dockerfile")) return "dockerfile";
+  if (base === "makefile") return "shell";
+  return LANG[base.includes(".") ? base.split(".").pop() : ""] || "plaintext";
+}
+
+let monacoReady;
+function loadMonaco() {
+  if (window.monaco) return Promise.resolve(window.monaco);
+  if (!monacoReady) monacoReady = new Promise((resolve, reject) => {
+    document.head.append(h("link", { rel: "stylesheet", href: "/console/vendor/monaco/monaco.css" }));
+    const s = h("script", { src: "/console/vendor/monaco/monaco.js" });
+    s.onload = () => resolve(window.monaco); s.onerror = () => reject(new Error("could not load the editor"));
+    document.head.append(s);
+  });
+  return monacoReady;
+}
+
+// Workspace state survives navigation between views of the same repo.
+let ws = null;
+function workspace(full, ref) {
+  if (!ws || ws.full !== full || ws.ref !== ref) {
+    if (ws) ws.dispose();
+    ws = { full, ref, head: "", files: [], open: [], active: "", edits: new Map(), deleted: new Set(), originals: new Map(), models: new Map(),
+      expanded: new Set([""]), editor: null, diff: null,
+      dirtyCount() { return this.edits.size + this.deleted.size; },
+      dispose() { for (const m of this.models.values()) m.dispose(); this.editor && this.editor.dispose(); this.diff && this.diff.dispose(); } };
+  }
+  return ws;
+}
+
+const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"]];
+const SOON = [["Pull requests", "Slice 1c"], ["Security scans", "Slice 1c"], ["Review stats", "Slice 1c"], ["Pipelines", "Releases page"]];
+
+async function viewCode(owner, name, query) {
+  const q = new URLSearchParams(query || "");
+  const view = q.get("view") || (q.get("commit") ? "commits" : "files");
+  const info = await api(`/api/repos/${owner}/${name}${q.get("ref") ? "?ref=" + encodeURIComponent(q.get("ref")) : ""}`);
+  const repo = info.repo, ref = info.ref;
+  const base = `#/repos/${repo.fullName}`;
+  const link = (params) => base + "?" + new URLSearchParams({ ref, ...params }).toString();
+
+  const side = h("aside", { class: "rnav" },
+    h("div", { class: "rnav-title" }, h("span", { class: "mute small" }, repo.owner + " /"), h("b", {}, repo.name)),
+    ...NAV.map(([k, label, icon]) => h("a", { href: link({ view: k }), class: view === k ? "on" : "" }, h("span", { class: "ico" }, icon), label)),
+    h("div", { class: "rnav-sep" }, "Coming next"),
+    ...SOON.map(([label, when_]) => h("span", { class: "soon", title: when_ }, label)));
+  const body = h("section", { class: "rbody" });
+  document.getElementById("main").className = "wide";
+  document.getElementById("main").replaceChildren(h("div", { class: "rlayout" }, side, body));
+
+  if (repo.empty && view === "files") return emptyRepo(body, repo);
+  if (view === "files") return filesView(body, repo, ref, info, q, link);
+  if (view === "commits") return q.get("commit") ? commitView(body, repo, ref, q.get("commit"), q.get("file"), link) : commitsView(body, repo, ref, info, link);
+  if (view === "pushes") return pushesView(body, repo, link);
+  if (view === "branches") return branchesView(body, repo, info, link);
+  if (view === "tags") return tagsView(body, repo, link);
+}
+
+function emptyRepo(body, repo) {
+  body.append(h("div", { class: "card" }, h("h1", {}, repo.fullName), h("p", { class: "sub" }, "Empty repository. Push to it, or create the first file in the browser."),
+    h("pre", {}, `git remote add oprelease ${repo.cloneUrl}\ngit push oprelease ${repo.defaultBranch}\n# username: ${me}, password: a personal access token`),
+    h("button", { class: "primary", onclick: async () => {
+      const path = "README.md";
+      try { await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: repo.defaultBranch, message: "Add README", writes: { [path]: `# ${repo.name}\n` } } });
+        toast("Created README.md"); route(); } catch (e) { toast(e.message); } } }, "Create README.md")));
+}
+
+// ---------- Files: explorer + editor ----------
+async function filesView(body, repo, ref, info, q, link) {
+  const w = workspace(repo.fullName, ref);
+  w.head = (info.branches.find((b) => b.name === ref) || {}).commit || "";
+  [w.files] = await Promise.all([api(`/api/repos/${repo.owner}/${repo.name}/files?ref=${encodeURIComponent(ref)}`), loadMonaco()]);
+  const monaco = window.monaco;
+  monaco.editor.setTheme("vs-dark");
+
+  const toolbar = h("div", { class: "ctool" });
+  const explorer = h("div", { class: "explorer" });
+  const tabs = h("div", { class: "tabs" });
+  const editorEl = h("div", { class: "editor" });
+  const status = h("div", { class: "statusbar" });
+  body.append(h("div", { class: "codewrap" }, toolbar, h("div", { class: "codemain" }, explorer, h("div", { class: "edcol" }, tabs, editorEl)), status));
+
+  w.editor && w.editor.dispose(); w.diff && w.diff.dispose(); w.diff = null;
+  w.editor = monaco.editor.create(editorEl, { theme: "vs-dark", automaticLayout: true, fontSize: 13, minimap: { enabled: innerWidth > 800 }, lineNumbersMinChars: innerWidth > 800 ? 5 : 3,
+    scrollBeyondLastLine: false, renderWhitespace: "selection", tabSize: 2 });
+  w.editor.onDidChangeCursorPosition(() => renderStatus());
+
+  async function original(path) {
+    if (!w.originals.has(path)) {
+      const b = await api(`/api/repos/${repo.owner}/${repo.name}/blob?ref=${encodeURIComponent(w.head || ref)}&path=${encodeURIComponent(path)}`);
+      w.originals.set(path, b.binary ? null : b.content);
+    }
+    return w.originals.get(path);
+  }
+  async function open(path) {
+    let model = w.models.get(path);
+    if (!model) {
+      const text = w.edits.has(path) ? w.edits.get(path) : (await original(path));
+      if (text == null) { toast("Binary file: not shown"); return; }
+      model = monaco.editor.createModel(text, langOf(path), monaco.Uri.parse("repo:///" + path));
+      model.onDidChangeContent(() => {
+        const v = model.getValue();
+        if (v === w.originals.get(path)) w.edits.delete(path); else w.edits.set(path, v);
+        renderTabs(); renderExplorer(); renderToolbar(); renderStatus();
+      });
+      w.models.set(path, model);
+    }
+    if (!w.open.includes(path)) w.open.push(path);
+    w.active = path;
+    w.editor.setModel(model);
+    w.editor.focus();
+    history.replaceState(null, "", link({ view: "files", file: path }));
+    renderTabs(); renderExplorer(); renderStatus();
+  }
+  function close(path) {
+    w.open = w.open.filter((p) => p !== path);
+    if (w.active === path) { w.active = w.open[w.open.length - 1] || ""; w.editor.setModel(w.active ? w.models.get(w.active) : null); }
+    renderTabs(); renderStatus();
+  }
+
+  function tree() {
+    const root = { dirs: new Map(), files: [] };
+    const all = new Set(w.files.filter((f) => !w.deleted.has(f)));
+    for (const p of w.edits.keys()) all.add(p);
+    for (const p of [...all].sort()) {
+      const parts = p.split("/"); let node = root;
+      for (const d of parts.slice(0, -1)) { if (!node.dirs.has(d)) node.dirs.set(d, { dirs: new Map(), files: [] }); node = node.dirs.get(d); }
+      node.files.push(p);
+    }
+    return root;
+  }
+  function renderExplorer() {
+    const rows = [];
+    const walk = (node, prefix, depth) => {
+      for (const [d, child] of [...node.dirs.entries()].sort()) {
+        const p = prefix ? prefix + "/" + d : d, isOpen = w.expanded.has(p);
+        rows.push(h("div", { class: "trow dir", style: `padding-left:${8 + depth * 12}px`, onclick: () => { isOpen ? w.expanded.delete(p) : w.expanded.add(p); renderExplorer(); } },
+          h("span", { class: "caret" }, isOpen ? "▾" : "▸"), d));
+        if (isOpen) walk(child, p, depth + 1);
+      }
+      for (const f of node.files) {
+        const name = f.split("/").pop(), isNew = !w.files.includes(f);
+        rows.push(h("div", { class: "trow file" + (w.active === f ? " on" : "") + (w.edits.has(f) ? " mod" : ""), style: `padding-left:${20 + depth * 12}px`, onclick: () => open(f), title: f },
+          h("span", { class: "fico " + langOf(f) }, "●"), name, w.edits.has(f) ? h("span", { class: "flag" }, isNew ? "U" : "M") : null));
+      }
+    };
+    walk(tree(), "", 0);
+    const del = [...w.deleted].map((f) => h("div", { class: "trow file del", style: "padding-left:20px", title: f }, h("span", { class: "fico" }, "●"), f, h("span", { class: "flag" }, "D")));
+    explorer.replaceChildren(
+      h("div", { class: "exhead" }, h("span", {}, "EXPLORER"),
+        h("span", {}, h("button", { class: "icon", title: "New file", onclick: newFile }, "+"),
+          h("button", { class: "icon", title: "Delete open file", disabled: !w.active, onclick: delFile }, "🗑"))),
+      ...rows, ...del);
+  }
+  function newFile() {
+    const input = h("input", { class: "newfile", placeholder: "path/to/file.tf", onkeydown: (e) => {
+      if (e.key === "Escape") renderExplorer();
+      if (e.key !== "Enter") return;
+      const p = input.value.trim().replace(/^\/+/, "");
+      if (!p || p.split("/").some((s) => !s || s === "." || s === ".." || s.toLowerCase() === ".git")) return toast("Invalid path");
+      if (w.files.includes(p) && !w.deleted.has(p)) return open(p);
+      w.originals.set(p, ""); w.edits.set(p, ""); w.deleted.delete(p);
+      p.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, "");
+      open(p);
+    } });
+    explorer.insertBefore(input, explorer.children[1]); input.focus();
+  }
+  function delFile() {
+    const p = w.active; if (!p) return;
+    close(p); const m = w.models.get(p); if (m) { m.dispose(); w.models.delete(p); }
+    w.edits.delete(p);
+    if (w.files.includes(p)) w.deleted.add(p);
+    renderExplorer(); renderToolbar(); renderStatus();
+  }
+  function renderTabs() {
+    tabs.replaceChildren(...w.open.map((p) => h("div", { class: "tab" + (p === w.active ? " on" : ""), onclick: () => open(p), title: p },
+      h("span", { class: "fico " + langOf(p) }, "●"), p.split("/").pop(), w.edits.has(p) ? h("span", { class: "dot" }, "●") : null,
+      h("span", { class: "x", onclick: (e) => { e.stopPropagation(); close(p); } }, "×"))));
+    if (!w.open.length) tabs.append(h("div", { class: "tab hint" }, "Open a file from the explorer"));
+  }
+  function renderToolbar() {
+    const n = w.dirtyCount();
+    const sel = h("select", { disabled: n > 0, title: n ? "Commit or discard your changes before switching branch" : "Switch branch",
+      onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view: "files" })) },
+      ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+    toolbar.replaceChildren(...[sel, h("span", { class: "mute small grow" }, "Clone ", h("code", {}, repo.cloneUrl)),
+      n ? h("button", { onclick: discard }, "Discard") : null,
+      h("button", { class: "primary", disabled: !n, onclick: () => commitPanel(body, repo, ref, w, () => route()) }, n ? `Commit ${n} change${n > 1 ? "s" : ""}` : "No changes")].filter(Boolean));
+  }
+  function discard() {
+    for (const p of w.edits.keys()) { const m = w.models.get(p); if (m && w.originals.get(p) != null) m.setValue(w.originals.get(p)); }
+    for (const p of [...w.edits.keys()]) if (!w.files.includes(p)) { close(p); w.models.get(p)?.dispose(); w.models.delete(p); }
+    w.edits.clear(); w.deleted.clear(); renderExplorer(); renderTabs(); renderToolbar(); renderStatus();
+  }
+  function renderStatus() {
+    const pos = w.editor.getPosition(), m = w.active ? w.models.get(w.active) : null;
+    status.replaceChildren(...[h("span", {}, "⑂ " + ref), h("span", {}, short(w.head, 8)), h("span", { class: "grow" }, w.dirtyCount() ? `${w.dirtyCount()} pending change(s)` : "clean"),
+      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, m.getLanguageId()) : null,
+      h("span", {}, "Commits start a release")].filter(Boolean));
+  }
+  renderToolbar(); renderExplorer(); renderTabs(); renderStatus();
+  const want = q.get("file") || (w.active && (w.files.includes(w.active) || w.edits.has(w.active)) ? w.active : w.files.find((f) => /readme/i.test(f)) || w.files[0]);
+  if (want) { want.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, ""); await open(want); }
+}
+
+function commitPanel(body, repo, ref, w, done) {
+  const monaco = window.monaco;
+  const changes = [...[...w.edits.keys()].map((p) => [p, w.files.includes(p) ? "M" : "U"]), ...[...w.deleted].map((p) => [p, "D"])].sort();
+  const msg = h("textarea", { rows: 3, placeholder: "Commit message (required)", class: "cmsg" });
+  const diffEl = h("div", { class: "diffbox" });
+  let diff;
+  const show = (p, kind) => {
+    diff && diff.dispose();
+    diff = monaco.editor.createDiffEditor(diffEl, { theme: "vs-dark", automaticLayout: true, readOnly: true, renderSideBySide: innerWidth > 900, renderSideBySideInlineBreakpoint: 560, fontSize: 12 });
+    diff.setModel({ original: monaco.editor.createModel(kind === "U" ? "" : w.originals.get(p) || "", langOf(p)),
+      modified: monaco.editor.createModel(kind === "D" ? "" : w.edits.get(p) ?? "", langOf(p)) });
+    list.querySelectorAll(".chg").forEach((el) => el.classList.toggle("on", el.dataset.p === p));
+  };
+  const list = h("div", { class: "chglist" }, ...changes.map(([p, k]) => h("div", { class: "chg", "data-p": p, onclick: () => show(p, k) }, h("span", { class: "flag " + k }, k), p)));
+  const submit = async () => {
+    if (!msg.value.trim()) return toast("Write a commit message");
+    const writes = Object.fromEntries(w.edits);
+    try {
+      const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes, deletes: [...w.deleted] } });
+      toast(`Committed ${short(r.sha, 8)}. A release was started.`);
+      overlay.remove(); diff && diff.dispose(); w.dispose(); ws = null; done();
+    } catch (e) { toast(e.message); }
+  };
+  const overlay = h("div", { class: "overlay" }, h("div", { class: "panel" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, `Commit to ${ref}`), h("button", { onclick: () => { diff && diff.dispose(); overlay.remove(); } }, "Close")),
+    h("p", { class: "small mute" }, `Signed in as ${me}. The commit moves ${ref} only if nobody pushed since you opened it, and it starts a release like a push.`),
+    h("div", { class: "panelgrid" }, list, diffEl), msg,
+    h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { class: "primary", onclick: submit }, "Commit and start release"))));
+  document.body.append(overlay);
+  if (changes.length) show(changes[0][0], changes[0][1]);
+  msg.focus();
+}
+
+// ---------- Commits ----------
+async function commitsView(body, repo, ref, info, link) {
+  const cs = await api(`/api/repos/${repo.owner}/${repo.name}/commits?ref=${encodeURIComponent(ref)}&n=100`);
+  const rels = await releasesFor(repo);
+  body.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h1", { class: "grow" }, "Commits"), branchSelect(repo, ref, info, "commits")),
+    h("table", {}, h("tr", {}, ...["Commit", "Message", "Author", "Date", "Release"].map((t) => h("th", {}, t))),
+      ...cs.map((c) => h("tr", {}, h("td", {}, h("a", { href: link({ view: "commits", commit: c.sha }), class: "mono" }, short(c.sha, 8))),
+        h("td", {}, c.subject), h("td", { class: "small" }, c.author), h("td", { class: "small mute" }, when(c.date)),
+        h("td", {}, rels[c.sha] ? h("a", { href: "#/releases/" + rels[c.sha].id }, rels[c.sha].id) : h("span", { class: "mute small" }, "–")))))));
+}
+
+async function commitView(body, repo, ref, sha, file, link) {
+  const [d] = await Promise.all([api(`/api/repos/${repo.owner}/${repo.name}/commits/${sha}`), loadMonaco()]);
+  const monaco = window.monaco;
+  const diffEl = h("div", { class: "diffbox tall" });
+  let diff;
+  const blob = async (r, p) => { try { const b = await api(`/api/repos/${repo.owner}/${repo.name}/blob?ref=${r}&path=${encodeURIComponent(p)}`); return b.binary ? "(binary)" : b.content; } catch { return ""; } };
+  const show = async (f) => {
+    const [a, b] = await Promise.all([f.status === "added" || !d.parent ? "" : blob(d.parent, f.oldPath || f.path), f.status === "deleted" ? "" : blob(d.sha, f.path)]);
+    diff && diff.dispose();
+    diff = monaco.editor.createDiffEditor(diffEl, { theme: "vs-dark", automaticLayout: true, readOnly: true, renderSideBySide: innerWidth > 900, renderSideBySideInlineBreakpoint: 560, fontSize: 12 });
+    diff.setModel({ original: monaco.editor.createModel(a, langOf(f.path)), modified: monaco.editor.createModel(b, langOf(f.path)) });
+    files.querySelectorAll(".chg").forEach((el) => el.classList.toggle("on", el.dataset.p === f.path));
+  };
+  const letter = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+  const files = h("div", { class: "chglist" }, ...d.files.map((f) => h("div", { class: "chg", "data-p": f.path, onclick: () => show(f) },
+    h("span", { class: "flag " + letter[f.status] }, letter[f.status]), f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)));
+  body.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h1", { class: "grow" }, d.subject), h("a", { href: link({ view: "commits" }) }, "All commits")),
+    h("div", { class: "small", style: "margin:6px 0 10px" }, h("code", {}, d.sha), " · ", h("b", {}, d.author), " · ", when(d.date),
+      d.parent ? [" · parent ", h("a", { href: link({ view: "commits", commit: d.parent }), class: "mono" }, short(d.parent, 8))] : " · root commit"),
+    d.message !== d.subject ? h("pre", {}, d.message) : null,
+    h("div", { class: "panelgrid" }, files, diffEl)));
+  const first = d.files.find((f) => f.path === file) || d.files[0];
+  if (first) show(first);
+}
+
+// ---------- Pushes, branches, tags ----------
+async function releasesFor(repo) {
+  if (!features.lifecycles) return {};
+  const rels = await api("/api/releases");
+  return Object.fromEntries(rels.filter((r) => r.repo === "hosted:" + repo.fullName).map((r) => [r.commit, r]));
+}
+
+async function pushesView(body, repo, link) {
+  const [ps, rels] = await Promise.all([api(`/api/repos/${repo.owner}/${repo.name}/pushes`), releasesFor(repo)]);
+  body.append(h("div", { class: "card" }, h("h1", {}, "Pushes"), h("p", { class: "sub" }, "Every branch update, from git push or the web editor, and the release it started."),
+    ps.length ? h("table", {}, h("tr", {}, ...["When", "Who", "Via", "Branch", "Change", "Release"].map((t) => h("th", {}, t))),
+      ...ps.map((p) => h("tr", {}, h("td", { class: "small" }, when(p.time)), h("td", {}, p.pusher), h("td", {}, h("span", { class: "chip" }, p.via)),
+        h("td", {}, p.ref.replace("refs/heads/", "")),
+        h("td", { class: "mono" }, p.deleted ? "deleted" : [short(p.before, 7), " → ", h("a", { href: link({ view: "commits", commit: p.after }) }, short(p.after, 7))]),
+        h("td", {}, rels[p.after] ? h("a", { href: "#/releases/" + rels[p.after].id }, rels[p.after].id) : h("span", { class: "mute small" }, p.ref === "refs/heads/" + repo.defaultBranch ? "–" : "not a release branch")))))
+      : h("div", { class: "empty" }, "No pushes yet.")));
+}
+
+function branchSelect(repo, ref, info, view) {
+  return h("select", { onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view })) },
+    ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+}
+
+async function branchesView(body, repo, info, link) {
+  const cs = await Promise.all(info.branches.map((b) => api(`/api/repos/${repo.owner}/${repo.name}/commits/${b.commit}`)));
+  body.append(h("div", { class: "card" }, h("h1", {}, "Branches"), h("p", { class: "sub" }, `${repo.defaultBranch} is the default branch. Pushes to release branches start releases.`),
+    h("table", {}, h("tr", {}, ...["Branch", "Last commit", "Author", "Updated", ""].map((t) => h("th", {}, t))),
+      ...info.branches.map((b, i) => h("tr", {}, h("td", {}, h("b", {}, b.name), b.name === repo.defaultBranch ? [" ", h("span", { class: "chip" }, "default")] : null),
+        h("td", {}, h("a", { href: `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "commits", commit: b.commit }), class: "mono" }, short(b.commit, 8)), " ", cs[i].subject),
+        h("td", { class: "small" }, cs[i].author), h("td", { class: "small mute" }, when(cs[i].date)),
+        h("td", {}, h("a", { href: `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" }) }, "Browse")))))));
+}
+
+async function tagsView(body, repo, link) {
+  const ts = await api(`/api/repos/${repo.owner}/${repo.name}/tags`);
+  body.append(h("div", { class: "card" }, h("h1", {}, "Tags"),
+    ts.length ? h("table", {}, h("tr", {}, h("th", {}, "Tag"), h("th", {}, "Commit")),
+      ...ts.map((t) => h("tr", {}, h("td", {}, h("b", {}, t.name)), h("td", {}, h("a", { href: link({ view: "commits", commit: t.commit }), class: "mono" }, short(t.commit, 8))))))
+      : h("div", { class: "empty" }, "No tags yet. Push one with git push --tags.")));
+}
