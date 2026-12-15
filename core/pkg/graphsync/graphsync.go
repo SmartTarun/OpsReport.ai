@@ -133,6 +133,20 @@ func (s *Syncer) Sync(ctx context.Context) (Stats, error) {
 	return b.st, errors.Join(b.errs...)
 }
 
+func (s *Syncer) hasBranch(b *batch, rp gitserver.Repo) bool {
+	bs, err := s.Src.Repos.Branches(b.ctx, rp.Owner, rp.Name)
+	if err != nil {
+		b.errs = append(b.errs, err)
+		return false
+	}
+	for _, br := range bs {
+		if br.Name == rp.DefaultBranch {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Syncer) repos(b *batch) {
 	repos, err := s.Src.Repos.List(b.ctx)
 	if err != nil {
@@ -151,9 +165,11 @@ func (s *Syncer) repos(b *batch) {
 		if rp.Empty {
 			continue
 		}
-		commits, err := s.Src.Repos.Log(b.ctx, rp.Owner, rp.Name, rp.DefaultBranch, max)
-		if err != nil {
-			b.errs = append(b.errs, err)
+		var commits []gitserver.Commit
+		if s.hasBranch(b, rp) { // a tags-only repo (e.g. the module catalog) has no default-branch history
+			if commits, err = s.Src.Repos.Log(b.ctx, rp.Owner, rp.Name, rp.DefaultBranch, max); err != nil {
+				b.errs = append(b.errs, err)
+			}
 		}
 		for i := len(commits) - 1; i >= 0; i-- { // oldest first
 			c := commits[i]

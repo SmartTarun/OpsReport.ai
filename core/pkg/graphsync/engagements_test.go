@@ -3,11 +3,13 @@ package graphsync
 import (
 	"context"
 	"crypto/ed25519"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 )
 
@@ -60,5 +62,34 @@ func TestEngagementsLinkCustomersToDelivery(t *testing.T) {
 	}
 	if _, err := g.Verify(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A repository with tags but no default branch (the module catalog is
+// published that way) must not make every sync pass fail.
+func TestSyncTagsOnlyRepo(t *testing.T) {
+	ctx := context.Background()
+	repos := &gitserver.Server{Root: t.TempDir()}
+	rp, err := repos.Create(ctx, "platform", "modules", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := repos.Commit(ctx, gitserver.CommitRequest{Owner: "platform", Name: "modules", Branch: "release", Author: "tarun", Message: "vpc",
+		Writes: map[string]string{"vpc/main.tf": "# vpc\n"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"tag", "vpc/v1.0.0", sha}, {"update-ref", "-d", "refs/heads/release"}} {
+		if out, err := exec.Command("git", append([]string{"--git-dir", rp.Path}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	}
+	g, _ := graph.Open(filepath.Join(t.TempDir(), "g.db"), graph.ReleaseSchema())
+	s := &Syncer{G: g, Src: Sources{Repos: repos}}
+	if _, err := s.Sync(ctx); err != nil {
+		t.Fatalf("tags-only repo broke the sync: %v", err)
+	}
+	if o, err := g.Get(ctx, graph.Ref{Type: "repository", ID: "hosted:platform/modules"}); err != nil || o.Version == 0 {
+		t.Fatalf("%+v %v", o, err)
 	}
 }
