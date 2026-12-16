@@ -36,12 +36,14 @@ import (
 	"net/http"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
@@ -69,6 +71,11 @@ type Options struct {
 	Engagements *engagements.Service // FDE workspace: customer engagements (nil = off)
 	Assistant   *assistant.Assistant // engagement assistant (nil = off)
 	Reindex     func()               // asks the graph indexer for a pass (optional)
+
+	AISettings *llm.Store        // which model answers, with its key (nil = off)
+	AIDefault  *llm.Config       // the model used when nothing is saved (nil = none), for the form
+	Agent      *codeagent.Engine // coding agent in the repository editor (nil = off)
+	Proposals  *codeagent.Store  // agent changes waiting for a signed sign-off
 }
 
 const maxWebhookBody = 25 << 20 // GitHub caps payloads at 25 MB
@@ -103,6 +110,8 @@ func Handler(o Options) http.Handler {
 	o.registerGraph(mux)
 	o.registerPipelines(mux)
 	o.registerEngagements(mux)
+	o.registerAISettings(mux)
+	o.registerAgent(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }

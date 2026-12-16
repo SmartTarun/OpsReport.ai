@@ -23,6 +23,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
@@ -143,7 +144,9 @@ type Answer struct {
 	Model string `json:"model,omitempty"`
 }
 
-func fileContext(f File, files []string) string {
+// fileContext describes the open file. Line numbers help a chat answer point
+// at code, but must stay out of edit prompts: models copy them into the code.
+func fileContext(f File, files []string, lineNumbers bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Repository: %s (ref %s)\nOpen file: %s\n", f.Repo, f.Ref, f.Path)
 	if len(files) > 0 {
@@ -153,7 +156,11 @@ func fileContext(f File, files []string) string {
 		}
 		fmt.Fprintf(&b, "Other files: %s\n", strings.Join(fs, ", "))
 	}
-	fmt.Fprintf(&b, "\n```%s\n%s\n```\n", lang(f.Path), numbered(clip(f.Content, maxFile)))
+	content := clip(f.Content, maxFile)
+	if lineNumbers {
+		content = numbered(content)
+	}
+	fmt.Fprintf(&b, "\n```%s\n%s\n```\n", lang(f.Path), content)
 	if f.Selected != "" {
 		fmt.Fprintf(&b, "\nSelected text:\n```%s\n%s\n```\n", lang(f.Path), clip(f.Selected, maxFile/2))
 	}
@@ -164,6 +171,27 @@ func numbered(s string) string {
 	lines := strings.Split(s, "\n")
 	for i := range lines {
 		lines[i] = fmt.Sprintf("%4d| %s", i+1, lines[i])
+	}
+	return strings.Join(lines, "\n")
+}
+
+var gutterRE = regexp.MustCompile(`^ *(\d+)\| ?`)
+
+// unnumber removes a line-number gutter when every line has one and the
+// numbers count up, and otherwise returns s unchanged.
+func unnumber(s string) string {
+	lines := strings.Split(s, "\n")
+	prev := 0
+	for i, l := range lines {
+		m := gutterRE.FindStringSubmatch(l)
+		if m == nil {
+			return s
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || (i > 0 && n != prev+1) {
+			return s
+		}
+		prev, lines[i] = n, l[len(m[0]):]
 	}
 	return strings.Join(lines, "\n")
 }
@@ -179,7 +207,7 @@ func (e *Engine) Ask(ctx context.Context, r AskRequest) (Answer, error) {
 			"\n\nFor free-form explanations and code suggestions, pick a model in Settings > AI provider. A local Ollama model is free and keeps code on this machine.",
 			Mode: "offline"}, nil
 	}
-	msgs := []llm.ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT\n" + fileContext(r.File, r.Files)}}
+	msgs := []llm.ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT\n" + fileContext(r.File, r.Files, true)}}
 	h := r.History
 	if len(h) > maxHistory {
 		h = h[len(h)-maxHistory:]
@@ -292,19 +320,23 @@ func (e *Engine) Edit(ctx context.Context, r EditRequest) (Edit, error) {
 		return Edit{}, ErrNoModel
 	}
 	whole := sel == r.File.Content
+	if len(r.File.Content) > maxFile && whole || len(sel) > maxFile/2 && !whole {
+		// The prompt would be cut, and the reply would delete the rest.
+		return Edit{}, fmt.Errorf("%w: that is too much text to rewrite at once; select a smaller part", ErrInvalid)
+	}
 	what := "the SELECTED text"
 	if whole {
 		what = "the WHOLE file"
 	}
 	msgs := []llm.ChatMessage{
 		{Role: "system", Content: systemPrompt + "\n\nYou are editing code. Reply with ONLY the new version of " + what + " in one fenced code block. Keep everything else, including indentation and style, unchanged unless the instruction says otherwise."},
-		{Role: "user", Content: fmt.Sprintf("%s\nInstruction: %s", fileContext(r.File, nil), r.Instruction)},
+		{Role: "user", Content: fmt.Sprintf("%s\nInstruction: %s", fileContext(r.File, nil, false), r.Instruction)},
 	}
 	out, err := e.LLM.Chat(ctx, msgs)
 	if err != nil {
 		return Edit{}, err
 	}
-	rep := stripFence(out)
+	rep := unnumber(stripFence(out))
 	if !whole {
 		// Keep the selection's surrounding line breaks.
 		if strings.HasSuffix(sel, "\n") && !strings.HasSuffix(rep, "\n") {
@@ -390,8 +422,22 @@ func workspaces(paths []string) []string {
 	for d := range set {
 		out = append(out, d)
 	}
-	sort.Strings(out)
+	// Network roots come first: the others are applied on top of them.
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := isNetwork(out[i]), isNetwork(out[j]); a != b {
+			return a
+		}
+		return out[i] < out[j]
+	})
 	return out
+}
+
+func isNetwork(dir string) bool {
+	switch ident(path.Base(dir)) {
+	case "network", "networking", "vpc":
+		return true
+	}
+	return false
 }
 
 var identClean = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -437,12 +483,12 @@ func (e *Engine) rulesPipeline(r GenerateRequest) string {
 		if prev != "" && (n == "app" || strings.Contains(n, "service")) {
 			fmt.Fprintf(&b, "    dependsOn: [%s]\n", prev)
 		}
-		if prev == "" || n == "network" {
+		if prev == "" {
 			prev = n
 		}
 	}
 	b.WriteString("\nchecks:\n  - name: Terraform format\n    terraform: fmt\n  - name: Terraform validate\n    terraform: validate\n\n")
-	b.WriteString("policies:                        # each result is a signed compliance attestation\n  dir: policies\n  rules:\n    - id: security.baseline\n      category: security\n      query: data.oprelease.security.deny\n\n")
+	b.WriteString("policies:                        # each result is a signed compliance attestation\n  dir: policies\n  rules:\n    - id: security.baseline\n      category: security\n      query: data.oprelease.security.deny\n    - id: network.baseline\n      category: network\n      query: data.oprelease.network.deny\n\n")
 	b.WriteString("cost:                            # sealed as the signed cost.budget gate\n  maxIncrease: 200\n  monthlyLimit: 1000\n\n")
 	fmt.Fprintf(&b, "monitoring:                      # unhealthy within the window -> automatic rollback\n  window: 2m\n  interval: 10s\n  consecutive: 3\n  probes:\n    - name: Service health\n      type: http\n      url: https://%s.example.com/healthz   # replace with the service URL\n", name)
 	return b.String()

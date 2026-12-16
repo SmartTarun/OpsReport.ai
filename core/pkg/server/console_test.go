@@ -15,6 +15,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
@@ -22,6 +23,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -36,6 +38,8 @@ type console struct {
 	repos *gitserver.Server
 	graph *graphsync.Syncer
 	es    *engagements.Service
+	ai    *llm.Store
+	model *fakeModel
 }
 
 func setupConsole(t *testing.T) *console {
@@ -69,11 +73,22 @@ func setupConsole(t *testing.T) *console {
 	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys, Engagements: es}}
 	cat := &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}
 	as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: cat.List}
+	ai, err := llm.OpenStore(filepath.Join(dir, "ai"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	props, err := codeagent.OpenStore(filepath.Join(dir, "agent"), s, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &fakeModel{} // down until a test gives it replies
+	agent := &codeagent.Engine{LLM: &llm.Switch{Store: ai, Default: model}}
 	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
-		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as}))
+		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as,
+		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props}))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
-	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es}
+	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es, ai: ai, model: model}
 }
 
 // call does an authenticated API request as user and decodes the reply.
@@ -267,7 +282,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement",
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {

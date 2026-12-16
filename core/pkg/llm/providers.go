@@ -41,7 +41,12 @@ func (o Ollama) Name() string { return o.Model }
 
 // Describe says where data goes.
 func (o Ollama) Describe() string {
-	return "running locally through Ollama; no data leaves this machine"
+	switch host := hostOf(o.base()); strings.Split(host, ":")[0] {
+	case "localhost", "127.0.0.1", "host.docker.internal", "ollama":
+		return "running locally through Ollama; no data leaves this machine"
+	default:
+		return "running through Ollama; prompts are sent to " + host
+	}
 }
 
 // ErrModelMissing means Ollama is running but the model is not pulled.
@@ -79,11 +84,28 @@ func (o Ollama) Ready(ctx context.Context) error {
 // Test is Ready: listing local models is free.
 func (o Ollama) Test(ctx context.Context) error { return o.Ready(ctx) }
 
+// contextWindow is the window to ask Ollama for. Its default is small, and it
+// drops the start of a longer prompt (the rules and the top of the file)
+// without an error. Few sizes, because a change makes Ollama reload the model.
+func contextWindow(msgs []ChatMessage) int {
+	const reply = 4096
+	n := 0
+	for _, m := range msgs {
+		n += len(m.Content)
+	}
+	for _, w := range []int{8192, 16384} {
+		if n/3+reply <= w { // about 3 bytes of code per token
+			return w
+		}
+	}
+	return 32768
+}
+
 // Chat sends one non-streaming chat request.
 func (o Ollama) Chat(ctx context.Context, msgs []ChatMessage) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model": o.Model, "messages": msgs, "stream": false,
-		"options": map[string]any{"temperature": 0.2},
+		"options": map[string]any{"temperature": 0.2, "num_ctx": contextWindow(msgs)},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.base()+"/api/chat", bytes.NewReader(body))
 	if err != nil {

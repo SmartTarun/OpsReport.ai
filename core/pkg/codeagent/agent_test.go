@@ -63,7 +63,7 @@ func TestAskOfflineOutlinesTerraform(t *testing.T) {
 	if err != nil || a.Mode != "offline" {
 		t.Fatal(a, err)
 	}
-	for _, want := range []string{"`aws_s3_bucket.logs` (line 15)", "`name` (line 5)", "Outputs: `bucket`", "Settings > AI provider"} {
+	for _, want := range []string{"`aws_s3_bucket.logs` (line 14)", "`name` (line 5)", "Outputs: `bucket`", "Settings > AI provider"} {
 		if !strings.Contains(a.Text, want) {
 			t.Errorf("outline missing %q:\n%s", want, a.Text)
 		}
@@ -81,7 +81,7 @@ func TestAskWithModelSendsFileAndHistory(t *testing.T) {
 		t.Fatal(a, err)
 	}
 	p := m.asked[0]
-	if p[0].Role != "system" || !strings.Contains(p[0].Content, "  15| resource \"aws_s3_bucket\" \"logs\"") || !strings.Contains(p[0].Content, "Selected text") {
+	if p[0].Role != "system" || !strings.Contains(p[0].Content, "  14| resource \"aws_s3_bucket\" \"logs\"") || !strings.Contains(p[0].Content, "Selected text") {
 		t.Fatalf("context missing: %s", p[0].Content)
 	}
 	if len(p) != 4 || p[1].Content != "hi" || p[3].Content != "explain" {
@@ -266,5 +266,25 @@ func TestDigestIsOrderIndependentAndCoversDeletes(t *testing.T) {
 	d := Digest(map[string]string{"a": "1\nW 1 b\n1\n2"}, nil)
 	if a != b || a == c || a == d {
 		t.Fatal(a, b, c, d)
+	}
+}
+
+// Models copy a line-number gutter into the code they return (seen with a
+// local 7B model), so edits are asked for without one and an echoed one is
+// removed. Code that only looks similar is left alone.
+func TestEditNeverKeepsLineNumbers(t *testing.T) {
+	src := "a = 1\n\nb = 2\n"
+	m := &script{replies: []string{"```hcl\n   1| a = 1\n   2| \n   3| b = 3\n```", "```\n1| x\ny\n```"}}
+	e := &Engine{LLM: m}
+	r := EditRequest{File: File{Path: "main.tf", Content: src}, Instruction: "b is 3"}
+	ed, err := e.Edit(context.Background(), r)
+	if err != nil || ed.Content != "a = 1\n\nb = 3\n" {
+		t.Fatalf("%q %v", ed.Content, err)
+	}
+	if strings.Contains(m.asked[0][1].Content, "1| a") {
+		t.Fatal("the edit prompt has a line-number gutter")
+	}
+	if ed, _ = e.Edit(context.Background(), r); ed.Content != "1| x\ny\n" {
+		t.Fatalf("real content changed: %q", ed.Content)
 	}
 }

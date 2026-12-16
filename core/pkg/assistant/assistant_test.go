@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipelinefile"
 )
@@ -222,5 +225,73 @@ func TestGoLivePlan(t *testing.T) {
 	}
 	if d.Kind != "golive-plan" || len(d.Sources) != 2 {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// liveSetup adds a release of the engagement's repository waiting for QA
+// sign-off, so the context has [L] facts.
+func liveSetup(t *testing.T) (*Assistant, engagements.Engagement) {
+	t.Helper()
+	a, e := setup(t)
+	_, priv, _ := ed25519.GenerateKey(nil)
+	s := dsse.NewEd25519Signer(priv)
+	lc, err := lifecycle.Open(t.TempDir(), lifecycle.Example(), s, dsse.NewKeyring(s.Verifier()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := lc.CreateRelease(lifecycle.ReleaseInput{Repo: "hosted:acme/payments-infra", Branch: "main", Commit: strings.Repeat("a", 40), Pusher: "tarun"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Facts = FactSource{Lifecycle: lc}
+	return a, e
+}
+
+var labelRE = regexp.MustCompile(`(?m)^\[([DL]\d+)\] ([^:\n]+):`)
+
+// The labels the model sees and the source chips must be the same list.
+func TestSourceLabelsMatchTheModelsContext(t *testing.T) {
+	a, e := liveSetup(t)
+	f := &fakeOllama{replies: []string{"Budget is $4,000 [D2].", "Not yet [L1]."}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a.LLM = Ollama{URL: srv.URL, Model: "llama3.1:8b"}
+	for i, q := range []string{"What is the monthly budget for customer data?", "Are we ready for go-live?"} {
+		m, err := a.Ask(context.Background(), e.ID, "tarun", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want, got []string
+		for _, x := range labelRE.FindAllStringSubmatch(f.got[i][0].Content, -1) {
+			want = append(want, x[1]+" "+x[2])
+		}
+		for _, s := range m.Sources {
+			got = append(got, s.Label+" "+s.Title)
+		}
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s\nmodel saw %v\nchips say %v", q, want, got)
+		}
+	}
+	// Labels of an earlier answer mean something else now: not replayed.
+	for _, m := range f.got[1][1:] {
+		if strings.Contains(m.Content, "[D2]") {
+			t.Fatalf("stale citation replayed to the model: %q", m.Content)
+		}
+	}
+}
+
+func TestLiveFactsAreListedAsSources(t *testing.T) {
+	a, e := liveSetup(t)
+	m, err := a.Ask(context.Background(), e.ID, "tarun", "Are we ready for go-live?") // offline
+	if err != nil || !strings.Contains(m.Text, "[L1]") {
+		t.Fatalf("%v %s", err, m.Text)
+	}
+	live := 0
+	for _, s := range m.Sources {
+		if s.Kind == "live" && strings.HasPrefix(s.Label, "L") && s.Text != "" {
+			live++
+		}
+	}
+	if want := len(a.Facts.For(e)); live != want || live == 0 {
+		t.Fatalf("%d live sources, want %d: %+v", live, want, m.Sources)
 	}
 }

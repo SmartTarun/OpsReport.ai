@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -210,7 +211,7 @@ func TestStoreEncryptsKeysAndNeverReturnsThem(t *testing.T) {
 	if strings.Contains(string(b), "SUPERSECRET") || strings.Contains(string(b), "sealed") {
 		t.Fatalf("key exposed: %s", b)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "secrets.key")); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, "secrets.key")); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("secrets.key mode %v", fi.Mode())
 	}
 	audit, _ := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
@@ -271,5 +272,55 @@ func TestSwitchFollowsSettings(t *testing.T) {
 	}
 	if err := (&Switch{}).Ready(context.Background()); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("empty switch: %v", err)
+	}
+}
+
+// Keeping the stored key while pointing the provider at another endpoint
+// would send the key to that endpoint, so the key must be entered again.
+func TestKeepKeyNeverFollowsANewEndpoint(t *testing.T) {
+	s, err := OpenStore(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Config{Kind: KindAnthropic, Model: "m"}
+	if _, err := s.Put("default", c, "sk-secret-value-1234", "alex"); err != nil {
+		t.Fatal(err)
+	}
+	evil := c
+	evil.BaseURL = "https://evil.example"
+	if _, err := s.Put("default", evil, KeepKey, "mallory"); err == nil {
+		t.Fatal("stored key moved to a new endpoint")
+	}
+	if _, err := s.Preview("default", evil, KeepKey, nil); err == nil {
+		t.Fatal("preview used the stored key with a new endpoint")
+	}
+	// The same endpoint, written out, is not a change.
+	c.BaseURL, c.Model = "https://api.anthropic.com", "m2"
+	p, err := s.Preview("default", c, KeepKey, nil)
+	if err != nil || p.(Anthropic).APIKey != "sk-secret-value-1234" {
+		t.Fatalf("%v %v", p, err)
+	}
+	if st, _ := s.Get("default"); st.Config.Model != "m" {
+		t.Fatal("preview changed the stored setting")
+	}
+}
+
+func TestOllamaWindowFitsThePrompt(t *testing.T) {
+	var got int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Options struct {
+				NumCtx int `json:"num_ctx"`
+			} `json:"options"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		got = in.Options.NumCtx
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"ok"}}`))
+	}))
+	defer srv.Close()
+	for size, want := range map[int]int{100: 8192, 24000: 16384, 60000: 32768} {
+		if _, err := (Ollama{URL: srv.URL, Model: "m"}).Chat(context.Background(), []ChatMessage{{Role: "user", Content: strings.Repeat("x", size)}}); err != nil || got != want {
+			t.Errorf("%d bytes: num_ctx %d, want %d (%v)", size, got, want, err)
+		}
 	}
 }

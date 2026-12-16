@@ -143,6 +143,15 @@ async function filesView(body, repo, ref, info, q, link) {
     renderTabs(); renderSide(); renderStatus();
     if (line) { w.editor.revealLineInCenter(line); w.editor.setPosition({ lineNumber: line, column: 1 }); }
   }
+  // setText puts text into the working edits of path (creating the file if
+  // needed) as one undoable step.
+  async function setText(path, text) {
+    if (!w.files.includes(path) && !w.originals.has(path)) { w.originals.set(path, ""); w.edits.set(path, ""); }
+    w.deleted.delete(path);
+    await open(path);
+    const m = w.models.get(path);
+    m.pushStackElement(); m.pushEditOperations([], [{ range: m.getFullModelRange(), text }], () => null); m.pushStackElement();
+  }
   const isPipeline = (p) => p === ".oprelease.yml" || p.endsWith("/.oprelease.yml") || p === ".oprelease.yaml";
   // Inline validation of the pipeline file against the server's schema and
   // rules (the same checks a push runs), shown as editor markers.
@@ -225,7 +234,8 @@ async function filesView(body, repo, ref, info, q, link) {
     crumbs.replaceChildren(...(w.active ? [repo.name, ...w.active.split("/")] : [repo.name]).flatMap((c, i, a) => [h("span", { class: i === a.length - 1 ? "on" : "" }, c), i < a.length - 1 ? h("span", { class: "sep" }, "›") : null]).filter(Boolean));
   }
   // ---------- activity bar and side panels ----------
-  const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"]];
+  const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"],
+    ...(features.agent ? [["agent", "✦", "Coding agent"]] : [])];
   function showSide(k) { w.side = k; renderSide(true); if (k === "search") explorer.querySelector("input")?.focus(); }
   function renderActivity() {
     const n = w.dirtyCount();
@@ -237,6 +247,8 @@ async function filesView(body, repo, ref, info, q, link) {
   // panel keeps its input and results, and never takes focus from the editor.
   function renderSide(opening) {
     renderActivity();
+    explorer.classList.toggle("agentside", w.side === "agent" && !!agent);
+    if (w.side === "agent" && agent) return opening || explorer.dataset.panel !== "agent" ? agent.render() : agent.sync();
     if (w.side === "search") return opening || explorer.dataset.panel !== "search" ? renderSearch() : undefined;
     if (w.side === "scm") return renderSCM();
     if (w.side === "pipeline") return renderPipelinePanel();
@@ -327,6 +339,7 @@ async function filesView(body, repo, ref, info, q, link) {
       ["New file", () => { showSide("explorer"); newFile(); }], ["Create .oprelease.yml", tmpl], ["Pipeline: check .oprelease.yml", () => showSide("pipeline")],
       ["Show problems", () => { renderProblems(); problemsEl.style.display = ""; }], ["Toggle minimap", () => w.editor.updateOptions({ minimap: { enabled: !w.editor.getOption(monaco.editor.EditorOption.minimap).enabled } })],
       ["Format document", () => w.editor.getAction("editor.action.formatDocument")?.run()], ["Find and replace", () => w.editor.getAction("editor.action.startFindReplaceAction")?.run()],
+      ...(agent ? agent.commands : []),
       ...info.branches.filter((b) => b.name !== ref).map((b) => [`Switch branch: ${b.name}`, () => { if (w.dirtyCount()) return toast("Commit or discard first"); location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" }); }]),
       ["Open pipeline view", () => (location.hash = link({ view: "pipelines" }))], ["Open commits", () => (location.hash = link({ view: "commits" }))],
     ];
@@ -376,6 +389,7 @@ async function filesView(body, repo, ref, info, q, link) {
       m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Oprelease pipeline" : m.getLanguageId()) : null,
       h("span", { class: "sbrand" }, "◆ Oprelease")].filter(Boolean));
   }
+  const agent = features.agent ? codeAgent({ repo, ref, w, panel: explorer, original, setText, show: () => showSide("agent") }) : null;
   renderToolbar(); renderSide(); renderTabs(); renderStatus();
   const want = q.get("file") || (w.active && (w.files.includes(w.active) || w.edits.has(w.active)) ? w.active : w.files.find((f) => /readme/i.test(f)) || w.files[0]);
   if (want) { want.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, ""); await open(want); }

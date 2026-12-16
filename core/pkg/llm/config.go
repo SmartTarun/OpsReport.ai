@@ -302,8 +302,34 @@ func (s *Store) List() []Setting {
 // KeepKey, as the key in Put, keeps the stored key.
 const KeepKey = "\x00keep"
 
+// sameEndpoint reports whether a key stored for old may be used with c. A key
+// never follows a change of endpoint: whoever can edit the settings could
+// otherwise send it to a server of their own.
+func sameEndpoint(old, c Config) bool {
+	return old.Kind == c.Kind && strings.TrimRight(old.withDefaults().BaseURL, "/") == strings.TrimRight(c.withDefaults().BaseURL, "/")
+}
+
+// Preview builds the provider for settings that are not saved yet, to test a
+// connection. key works like in Put.
+func (s *Store) Preview(scope string, c Config, key string, client *http.Client) (Provider, error) {
+	if key != KeepKey {
+		return Build(c, strings.TrimSpace(key), client)
+	}
+	s.mu.Lock()
+	st, ok := s.d[scope]
+	s.mu.Unlock()
+	if !ok || !sameEndpoint(st.Config, c) {
+		return Build(c, "", client)
+	}
+	secret, err := s.unseal(scope, st)
+	if err != nil {
+		return nil, err
+	}
+	return Build(c, secret, client)
+}
+
 // Put saves a scope's provider. key is the new secret, "" for none, or
-// KeepKey to keep the stored one (only when the provider kind is unchanged).
+// KeepKey to keep the stored one (only for the same provider and endpoint).
 func (s *Store) Put(scope string, c Config, key, actor string) (Setting, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,7 +337,7 @@ func (s *Store) Put(scope string, c Config, key, actor string) (Setting, error) 
 	sealed, hint := "", ""
 	switch {
 	case key == KeepKey:
-		if had && old.Config.Kind == c.Kind {
+		if had && sameEndpoint(old.Config, c) {
 			sealed, hint = old.Sealed, old.KeyHint
 		}
 	case key != "":
@@ -370,21 +396,29 @@ func (s *Store) Provider(scope string, client *http.Client) (Provider, Setting, 
 	if !ok {
 		return nil, Setting{}, ErrNotConfigured
 	}
-	secret := ""
-	if st.Sealed != "" {
-		raw, err := base64.StdEncoding.DecodeString(st.Sealed)
-		if err != nil || len(raw) < s.aead.NonceSize() {
-			return nil, st.Setting, errors.New("llm: stored key is damaged; enter it again")
-		}
-		n := s.aead.NonceSize()
-		plain, err := s.aead.Open(nil, raw[:n], raw[n:], []byte(scope))
-		if err != nil {
-			return nil, st.Setting, errors.New("llm: stored key cannot be decrypted (was the secrets key changed?); enter it again")
-		}
-		secret = string(plain)
+	secret, err := s.unseal(scope, st)
+	if err != nil {
+		return nil, st.Setting, err
 	}
 	p, err := Build(st.Config, secret, client)
 	return p, st.Setting, err
+}
+
+// unseal decrypts a stored key ("" when none is stored).
+func (s *Store) unseal(scope string, st stored) (string, error) {
+	if st.Sealed == "" {
+		return "", nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(st.Sealed)
+	n := s.aead.NonceSize()
+	if err != nil || len(raw) < n {
+		return "", errors.New("llm: stored key is damaged; enter it again")
+	}
+	plain, err := s.aead.Open(nil, raw[:n], raw[n:], []byte(scope))
+	if err != nil {
+		return "", errors.New("llm: stored key cannot be decrypted (was the secrets key changed?); enter it again")
+	}
+	return string(plain), nil
 }
 
 func (s *Store) saveLocked() error {
