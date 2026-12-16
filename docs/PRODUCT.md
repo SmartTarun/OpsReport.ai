@@ -72,6 +72,7 @@ Enterprise. Features never move from Community to Enterprise.
 - `core/pkg/engagements`: `Summary`, a read model of one engagement's stories (business requirements by status) and agreements (statements of work, customer sign-offs on stories and deliverables). Signatures are re-verified on every read, so a changed story shows as invalid.
 - A statement of work shows as "on file": Oprelease stores it but does not record its signature.
 - API: `GET /api/fde/dashboard` (also waiting approvals, and the estimated monthly cost of what is live next to the budget in that release's pipeline file). Console: Dashboard page.
+- Corner chat: the engagement assistant opens from the lower-left corner of every page, for the engagement on screen or one picked from a list. It shares its conversation with the Assistant tab.
 - Console pages use the full window width, and text scales up on screens from 1800 px.
 - Start page: `/` opens the console for signed-in users and a styled sign-in page otherwise; probes and runs moved to `/runs`.
 - Community edition: it covers the engagements on one server. Reporting across teams or tenants stays Enterprise.

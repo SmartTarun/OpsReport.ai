@@ -233,6 +233,7 @@ async function route() {
 (async () => {
   try { me = (await api("/api/me")).login; features = await api("/api/features"); } catch (e) { return; }
   document.getElementById("who").textContent = me;
+  if (features.assistant && features.engagements) mountChat();
   window.addEventListener("hashchange", route);
   route();
 })();
