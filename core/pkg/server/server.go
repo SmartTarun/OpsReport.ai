@@ -2,7 +2,8 @@
 // webhook that turns pushes into releases, the run/health API used by the
 // release canvas, and Prometheus metrics.
 //
-//	GET  /                 dashboard (sign-in link when signed out)
+//	GET  /                 sign-in page, or the console when signed in
+//	GET  /runs             probes and pipeline runs        (session)
 //	GET  /auth/login       start "Sign in with GitHub"
 //	GET  /auth/callback    OAuth callback
 //	POST /auth/logout
@@ -104,7 +105,8 @@ func Handler(o Options) http.Handler {
 	o.registerPipelines(mux)
 	o.registerEngagements(mux)
 	o.registerDashboard(mux)
-	mux.HandleFunc("GET /{$}", o.dashboard)
+	mux.HandleFunc("GET /{$}", o.landing)
+	mux.HandleFunc("GET /runs", o.runsPage)
 	return securityHeaders(mux)
 }
 
@@ -157,35 +159,58 @@ func (o Options) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-var page = template.Must(template.New("p").Parse(`<!doctype html><html><head><meta charset="utf-8"><title>Oprelease</title>
-<style>body{font:14px system-ui;margin:2rem;color:#1b1f24}table{border-collapse:collapse}td,th{padding:.3rem .7rem;border-bottom:1px solid #ddd;text-align:left}
-.succeeded{color:#137333}.blocked,.rolled_back{color:#b06000}.failed,.rollback_failed{color:#c5221f}code{font-size:12px}</style></head><body>
-<h1>Oprelease</h1>
-{{if not .Login}}<p><a href="/auth/login">Sign in with GitHub</a></p>{{else}}
-<p><a href="/console/">Open the console</a> (environments, approvals, releases, repositories)</p>
-<p>Signed in as <b>{{.Login}}</b>. Live health: {{if .Healthy}}<b class="succeeded">healthy</b>{{else}}<b class="failed">not healthy</b>{{end}}</p>
-<h2>Probes</h2><table><tr><th>Probe</th><th>Type</th><th>OK</th><th>Detail</th></tr>
-{{range .Probes}}<tr><td>{{.Probe}}</td><td>{{.Type}}</td><td>{{.OK}}</td><td>{{.Detail}}</td></tr>{{end}}</table>
-<h2>Runs</h2><table><tr><th>Run</th><th>Repo</th><th>Commit</th><th>Status</th><th>Reason</th></tr>
-{{range .Runs}}<tr><td><a href="/api/runs/{{.ID}}">{{.ID}}</a></td><td>{{.Repo}}</td><td><code>{{printf "%.12s" .Commit}}</code></td><td class="{{.Status}}">{{.Status}}</td><td>{{.Reason}}</td></tr>{{end}}</table>{{end}}
-</body></html>`))
+// The start page (signed out) and the runs page, in the console's look.
+var page = template.Must(template.New("p").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Oprelease</title>
+<style>*{box-sizing:border-box}body{font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f6f7f9;color:#1b1f24}a{color:#3b5bdb}
+header{background:#141a26;color:#fff;display:flex;align-items:center;gap:18px;padding:0 20px;height:52px}header b{font-size:16px}header b span{color:#8ea6ff}header a{color:#c9d1dc;text-decoration:none}header .who{margin-left:auto;color:#c9d1dc}
+main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}h1{font-size:20px;margin:0 0 12px}h2{font-size:14px;margin:0 0 6px}.card{background:#fff;border:1px solid #e3e7ec;border-radius:10px;padding:16px;margin-bottom:14px;overflow-x:auto}
+.signin{max-width:400px;margin:12vh auto 0;padding:28px;text-align:center}.signin p{color:#5f6b7a;margin:0 0 20px}.btn{display:block;background:#3b5bdb;color:#fff;border-radius:7px;padding:10px 14px;text-decoration:none;font-weight:600}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid #e3e7ec;text-align:left;vertical-align:top}th{color:#5f6b7a;font-size:12px}
+.succeeded{color:#137333}.blocked,.rolled_back{color:#a05a00}.failed,.rollback_failed{color:#c5221f}code{font-size:12px}</style></head><body>
+<header><b>Op<span>release</span></b>{{if .Login}}<a href="/console/">Back to the console</a><span class="who">{{.Login}}</span>{{end}}</header><main>
+{{if not .Login}}<div class="card signin"><h1>Sign in to Oprelease</h1><p>Your customer engagements, releases and sign-offs in one place.</p><a class="btn" href="/auth/login">Sign in with GitHub</a></div>{{else}}
+<h1>Runs</h1><div class="card"><h2>Probes</h2><p>Live health: {{if .Healthy}}<b class="succeeded">healthy</b>{{else}}<b class="failed">not healthy</b>{{end}}</p>
+<table><tr><th>Probe</th><th>Type</th><th>OK</th><th>Detail</th></tr>
+{{range .Probes}}<tr><td>{{.Probe}}</td><td>{{.Type}}</td><td>{{.OK}}</td><td>{{.Detail}}</td></tr>{{end}}</table></div>
+<div class="card"><h2>Runs</h2><table><tr><th>Run</th><th>Repo</th><th>Commit</th><th>Status</th><th>Reason</th></tr>
+{{range .Runs}}<tr><td><a href="/api/runs/{{.ID}}">{{.ID}}</a></td><td>{{.Repo}}</td><td><code>{{printf "%.12s" .Commit}}</code></td><td class="{{.Status}}">{{.Status}}</td><td>{{.Reason}}</td></tr>{{end}}</table></div>{{end}}
+</main></body></html>`))
 
-func (o Options) dashboard(w http.ResponseWriter, r *http.Request) {
-	data := struct {
-		Login   string
-		Healthy bool
-		Probes  []monitor.Result
-		Runs    []pipeline.Run
-	}{}
-	if id, err := o.Auth.FromRequest(r); err == nil {
-		data.Login = id.Login
-		data.Runs = o.Engine.Store().List()
-		if o.Monitor != nil {
-			data.Healthy, data.Probes = o.Monitor.Healthy(), o.Monitor.Last()
-		}
-	}
+type pageData struct {
+	Login   string
+	Healthy bool
+	Probes  []monitor.Result
+	Runs    []pipeline.Run
+}
+
+func renderPage(w http.ResponseWriter, d pageData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = page.Execute(w, data)
+	w.Header().Set("Cache-Control", "no-store") // depends on the session
+	_ = page.Execute(w, d)
+}
+
+// landing sends signed-in users to the console and offers sign-in otherwise.
+func (o Options) landing(w http.ResponseWriter, r *http.Request) {
+	if _, err := o.Auth.FromRequest(r); err == nil {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, "/console/", http.StatusFound)
+		return
+	}
+	renderPage(w, pageData{})
+}
+
+// runsPage lists probes and pipeline runs.
+func (o Options) runsPage(w http.ResponseWriter, r *http.Request) {
+	id, err := o.Auth.FromRequest(r)
+	if err != nil {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	d := pageData{Login: id.Login, Runs: o.Engine.Store().List()}
+	if o.Monitor != nil {
+		d.Healthy, d.Probes = o.Monitor.Healthy(), o.Monitor.Last()
+	}
+	renderPage(w, d)
 }
 
 func securityHeaders(h http.Handler) http.Handler {

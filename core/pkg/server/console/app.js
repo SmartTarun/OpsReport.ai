@@ -211,7 +211,7 @@ function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { 
 function renderNav(cur) {
   document.getElementById("nav").replaceChildren(...routes.filter(([k]) => features.engagements || !["home", "dashboard", "engagements"].includes(k)).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
     k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
-    h("a", { href: "/" }, "Runs"));
+    h("a", { href: "/runs" }, "Runs"));
 }
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
