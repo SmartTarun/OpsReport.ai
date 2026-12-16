@@ -48,7 +48,7 @@ async function viewHome() {
     h("div", { class: "row small", style: "margin-top:8px" }, golive(e), h("span", { class: "mute" }, `${e.documents} docs`),
       h("span", { class: "mute" }, `${e.signedOff}/${e.requirements} requirements signed off`)),
     progress(e.signedOff, e.requirements)));
-  const runs = t.runs.map((r) => h("tr", {}, h("td", {}, r.repo.replace(/^hosted:/, "")), h("td", {}, r.environment || "–"),
+  const runs = t.runs.map((r) => h("tr", {}, h("td", { class: "nw" }, r.repo.replace(/^hosted:/, "")), h("td", {}, r.environment || "–"),
     h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)), h("td", { class: "small mute", style: "white-space:nowrap" }, new Date(r.createdAt).toLocaleDateString())));
   page(`Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}, ${me}`, "Your customer engagements, what is waiting on you, and what shipped.",
     h("div", { class: "kpis" }, kpi(active.length, "active engagements", "#/engagements"), kpi(soon.length, "go-lives in 30 days"),
@@ -56,7 +56,7 @@ async function viewHome() {
     h("div", { class: "homegrid" },
       h("div", {}, h("div", { class: "row", style: "margin-bottom:8px" }, h("b", { class: "grow" }, "Engagements by go-live"),
         h("a", { class: "btn", href: "#/engagements?new=1" }, "+ New engagement")),
-        cards.length ? cards : h("div", { class: "card empty" }, "No engagements yet. Create one for your first customer.")),
+        cards.length ? h("div", { class: "ecards" }, cards) : h("div", { class: "card empty" }, "No engagements yet. Create one for your first customer.")),
       h("div", {},
         h("div", { class: "card" }, h("b", {}, "Waiting on you"), todo.length ? h("div", { class: "todos" }, todo) : h("div", { class: "mute small", style: "margin-top:6px" }, "Nothing. Nice.")),
         h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(t.assistant)),
