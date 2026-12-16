@@ -150,13 +150,14 @@ main.xwide{max-width:1400px}
 @media(max-width:900px){.card{overflow-x:auto}.homegrid,.formgrid{grid-template-columns:1fr}.formgrid .span2{grid-column:auto}.msg{max-width:100%}}
 
 /* dashboard */
-.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px;margin-top:14px;border-top:1px solid var(--line);padding-top:14px}.dgrid>section{min-width:0}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:22px;margin-top:14px;border-top:1px solid var(--line);padding-top:14px}.dgrid>section{min-width:0}
 .dgrid h3{font-size:13px;margin:0 0 8px;display:flex;gap:8px;align-items:baseline}.dgrid h3 a{margin-left:auto;font-weight:400;font-size:12px}
 .sbar{display:flex;gap:2px;height:8px;margin:0 0 8px}.sbar i{border-radius:3px;min-width:4px}
 .skey{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mute);margin-bottom:6px}.skey i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 .s-proposed{background:#b8c2d0}.s-agreed{background:#74a0f0}.s-in-progress{background:#8a6fd8}.s-delivered{background:#e0962a}.s-signed-off{background:var(--ok)}
 .ditem{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px dashed var(--line);text-decoration:none;color:var(--ink)}.ditem:last-child{border:0}.ditem:hover b,.ditem:hover .grow{color:var(--brand)}
 .ditem .grow{min-width:0;overflow-wrap:anywhere}.ditem .chip{flex:none}
+@media(max-width:1100px){nav{gap:0}nav a{padding:7px 8px}header{gap:12px}}@media(max-width:900px){.dgrid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
