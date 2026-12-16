@@ -203,13 +203,13 @@ async function viewAudit() {
 // ---------- Shell ----------
 // Navigation follows a Forward Deployed Engineer's day.
 const routes = [
-  ["home", "My day", () => viewHome()], ["engagements", "Engagements", () => viewEngagements("")],
+  ["home", "My day", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
   ["environments", "Deployments", viewEnvironments], ["approvals", "Sign-offs", viewApprovals], ["releases", "Releases", viewReleases],
   ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data", () => viewExplorer("")], ["audit", "Evidence", viewAudit],
 ];
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
-  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => features.engagements || (k !== "home" && k !== "engagements")).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
+  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => features.engagements || !["home", "dashboard", "engagements"].includes(k)).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
     k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
     h("a", { href: "/" }, "Runs"));
 }

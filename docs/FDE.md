@@ -15,6 +15,7 @@ Oprelease puts the whole engagement in one place.
 | Need | In Oprelease |
 |------|--------------|
 | Know what needs me today | **My day**: engagements by go-live date, sign-offs waiting for me, drafts to review, latest deployments |
+| See every engagement at once | **Dashboard**: user stories by status, agreements signed or waiting, deployment approvals and monthly cost against budget, per customer |
 | Keep the customer's context | **Engagements**: one workspace per customer with its documents (PDF, Word, Markdown, CSV, YAML, Terraform), searchable |
 | Turn the business ask into work | **Business requirements** with priority, acceptance criteria, owner and status; the customer signs off each one, and the signature is voided if the wording changes |
 | Get answers fast | **Engagement assistant** on a local Llama model: "what is the budget?", "are we ready for go-live?", "which requirements are open?", with citations to the documents, requirements and live delivery data |

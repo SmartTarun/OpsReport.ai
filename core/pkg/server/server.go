@@ -103,6 +103,7 @@ func Handler(o Options) http.Handler {
 	o.registerGraph(mux)
 	o.registerPipelines(mux)
 	o.registerEngagements(mux)
+	o.registerDashboard(mux)
 	mux.HandleFunc("GET /{$}", o.dashboard)
 	return securityHeaders(mux)
 }

@@ -68,6 +68,12 @@ Enterprise. Features never move from Community to Enterprise.
 
 ## Changelog
 
+### Engagement dashboard (unreleased)
+- `core/pkg/engagements`: `Summary`, a read model of one engagement's stories (business requirements by status) and agreements (statements of work, customer sign-offs on stories and deliverables). Signatures are re-verified on every read, so a changed story shows as invalid.
+- A statement of work shows as "on file": Oprelease stores it but does not record its signature.
+- API: `GET /api/fde/dashboard` (also waiting approvals, and the estimated monthly cost of what is live next to the budget in that release's pipeline file). Console: Dashboard page.
+- Community edition: it covers the engagements on one server. Reporting across teams or tenants stays Enterprise.
+
 ### Slice 1f and 1g (unreleased)
 - `core/pkg/engagements`: engagements, documents (text extraction for pdf/docx/md/txt/csv/json/yaml/tf/...), BM25 search, business requirements with signed sign-off bound to their wording, deliverables (draft, signed off, applied with digest re-check), chat history, hash-chained audit and the evidence pack.
 - `core/pkg/assistant`: Ollama provider (`OPRELEASE_AI_URL`, `OPRELEASE_AI_MODEL`, `off`), offline answers from search and live facts, grounded prompts with [D]/[R]/[L] citations, pipeline drafting (model output validated with one retry, deterministic rules otherwise), go-live plan.
