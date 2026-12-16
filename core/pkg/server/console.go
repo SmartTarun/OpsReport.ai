@@ -58,7 +58,8 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 
 	api("GET /api/features", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
-			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil})
+			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil,
+			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil})
 	})
 
 	if lc := o.Lifecycle; lc != nil {
