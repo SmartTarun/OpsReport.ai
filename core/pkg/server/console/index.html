@@ -12,7 +12,7 @@ header b{font-size:16px;letter-spacing:.2px}header b span{color:#8ea6ff}
 nav{display:flex;gap:4px;overflow-x:auto;flex:1}nav a{color:#c9d1dc;text-decoration:none;padding:7px 12px;border-radius:6px;white-space:nowrap}
 nav a.on,nav a:hover{background:#263147;color:#fff}.who{color:#c9d1dc;font-size:13px;white-space:nowrap}
 .badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:#e8590c;color:#fff;font-size:11px;text-align:center;margin-left:4px}
-main{padding:22px clamp(20px,2.5vw,60px) 60px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
+main{padding:22px clamp(20px,2.5vw,60px) 96px}h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);margin:0 0 18px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.grow{flex:1}
 .lane{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:0;overflow-x:auto;margin-top:10px}
@@ -34,7 +34,7 @@ a{color:var(--brand)}.mute{color:var(--mute)}.small{font-size:13px}.empty{color:
 pre{background:#0f1420;color:#d6deeb;padding:12px;border-radius:8px;overflow:auto;max-height:420px;font-size:12px}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#141a26;color:#fff;padding:10px 16px;border-radius:8px;display:none}
 .secret{background:#fff8db;border:1px solid #f0d36e;padding:10px;border-radius:8px;word-break:break-all}
-@media(max-width:700px){header{gap:10px;padding:0 12px}.who{display:none}main{padding:16px 12px}}
+@media(max-width:700px){header{gap:10px;padding:0 12px}.who{display:none}main{padding:16px 12px 96px}}
 
 /* code view */
 main.wide{padding:0}
@@ -159,9 +159,16 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 .ditem .grow{min-width:0;overflow-wrap:anywhere}.ditem .chip{flex:none}
 @media(max-width:1100px){nav{gap:0}nav a{padding:7px 8px}header{gap:12px}}@media(max-width:900px){.dgrid{grid-template-columns:1fr}}
 
+/* corner chat */
+.chatfab{position:fixed;left:18px;bottom:18px;z-index:4;display:flex;gap:8px;align-items:center;background:var(--brand);border:0;color:#fff;border-radius:24px;padding:11px 18px 11px 14px;font-weight:600;box-shadow:0 4px 16px rgba(20,26,38,.28)}
+.chatfab:hover{background:#2f4bc0}.chatfab svg{width:20px;height:20px;flex:none}.chatfab:focus-visible,.chatpop button:focus-visible{outline:3px solid #8ea6ff;outline-offset:2px}
+.chatpop{--z:1;position:fixed;left:18px;bottom:74px;z-index:4;width:min(400px,calc((100vw - 36px)/var(--z)));height:min(600px,calc((100vh - 150px)/var(--z)));display:flex;flex-direction:column;gap:8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 10px 36px rgba(20,26,38,.26)}
+.chatpop[hidden],.chatfab[hidden]{display:none}.chatpop .chatbody{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}.chatpop .chatlog{flex:1;min-height:0;max-height:none}
+.chatpop select{width:100%}.chatpop .sugg{flex-wrap:nowrap;overflow-x:auto;margin:0;padding-bottom:4px;flex:none}.chatpop .sugg button{white-space:nowrap}.chatpop form{flex-wrap:nowrap;gap:8px}.chatpop textarea{min-width:0;resize:none}.chatpop .bubble{overflow-wrap:anywhere}
+.chatx{border:0;background:none;font-size:20px;line-height:1;padding:4px 8px}
 /* Large screens: scale the pages up. The code editor (main.wide) has its own size. */
-@media(min-width:1800px){main:not(.wide){zoom:1.12}nav a,.who{font-size:16px}header b{font-size:18px}}
-@media(min-width:2300px){main:not(.wide){zoom:1.3}nav a,.who{font-size:18px}header b{font-size:20px}}
+@media(min-width:1800px){main:not(.wide),.chatfab,.chatpop{zoom:1.12}.chatpop{--z:1.12}nav a,header .who{font-size:16px}header b{font-size:18px}}
+@media(min-width:2300px){main:not(.wide),.chatfab,.chatpop{zoom:1.3}.chatpop{--z:1.3}nav a,header .who{font-size:18px}header b{font-size:20px}}
 </style>
 </head>
 <body>
@@ -174,5 +181,6 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 <script src="pipelines.js"></script>
 <script src="fde.js"></script>
 <script src="dashboard.js"></script>
+<script src="chat.js"></script>
 </body>
 </html>

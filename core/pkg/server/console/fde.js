@@ -208,30 +208,42 @@ function msgView(m, e) {
     m.deliverable ? h("a", { class: "btn", href: engHref(e.id, "deliverables") }, "Review the draft →") : null);
 }
 
-async function tabAssistant(body, e) {
-  const [msgs, st] = await Promise.all([api(`/api/engagements/${e.id}/chat`), api("/api/assistant/status")]);
-  const log = h("div", { class: "chatlog" }, ...(msgs.length ? msgs.map((m) => msgView(m, e)) : [h("div", { class: "empty" }, "Ask about the customer's documents, requirements, budget, go-live readiness, approvals or costs.")]));
-  const input = h("textarea", { rows: 2, placeholder: "Ask the assistant…", class: "grow" });
+// chatBox is one engagement's conversation: the log, suggested questions and
+// the question form. The Assistant tab and the corner chat both use it.
+function chatBox(e, msgs) {
+  const log = h("div", { class: "chatlog", role: "log", "aria-live": "polite" }, ...(msgs.length ? msgs.map((m) => msgView(m, e)) : [h("div", { class: "empty" }, "Ask about the customer's documents, requirements, budget, go-live readiness, approvals or costs.")]));
+  const input = h("textarea", { rows: 2, placeholder: "Ask the assistant…", class: "grow", "aria-label": "Question for the assistant", onkeydown: (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); ask(); }
+  } });
+  const send = h("button", { class: "primary" }, "Ask");
+  const end = () => { log.scrollTop = log.scrollHeight; };
   const ask = async (text) => {
     text = (text || input.value).trim();
-    if (!text) return;
+    if (!text || send.disabled) return;
+    send.disabled = true;
     input.value = ""; if (log.querySelector(".empty")) log.replaceChildren();
     log.append(msgView({ role: "user", author: me, text }, e));
     const wait = h("div", { class: "msg ai" }, h("div", { class: "bubble mute" }, "Thinking…"));
-    log.append(wait); log.scrollTop = log.scrollHeight;
+    log.append(wait); end();
     try { const m = await api(`/api/engagements/${e.id}/chat`, { method: "POST", body: { question: text } }); wait.replaceWith(msgView(m, e)); }
     catch (err) { wait.replaceWith(h("div", { class: "msg ai" }, h("div", { class: "bubble" }, "Error: " + err.message))); }
-    log.scrollTop = log.scrollHeight;
+    send.disabled = false; end();
   };
   const sugg = ["What is the customer's monthly budget?", "Are we ready for go-live?", "Which requirements are still open?", "Draft the pipeline for this engagement", "Prepare the go-live plan"];
+  return { log, input, end, sugg: h("div", { class: "sugg" }, ...sugg.map((s) => h("button", { type: "button", onclick: () => ask(s) }, s))),
+    form: h("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); ask(); } }, input, send) };
+}
+
+async function tabAssistant(body, e) {
+  const [msgs, st] = await Promise.all([api(`/api/engagements/${e.id}/chat`), api("/api/assistant/status")]);
+  const c = chatBox(e, msgs);
   body.append(h("div", { class: "card chat" },
     h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(st)),
     h("p", { class: "small mute", style: "margin:4px 0 8px" }, st.mode === "model" ? "Answers come from a local model and cite the documents [D], requirements [R] and live delivery data [L] they use."
       : "No local model is answering, so answers come from search and live data. Start Ollama and run `ollama pull llama3.1:8b` for written answers." + (st.model ? ` (${st.detail})` : "")),
-    log, h("div", { class: "sugg" }, ...sugg.map((s) => h("button", { type: "button", onclick: () => ask(s) }, s))),
-    h("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); ask(); } }, input, h("button", { class: "primary" }, "Ask")),
+    c.log, c.sugg, c.form,
     h("p", { class: "small mute", style: "margin:6px 0 0" }, "The assistant is read-only. Anything it drafts waits for a signed sign-off on the Deliverables tab.")));
-  log.scrollTop = log.scrollHeight;
+  c.end();
 }
 
 async function tabDeliverables(body, e) {
