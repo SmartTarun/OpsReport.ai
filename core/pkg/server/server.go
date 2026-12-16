@@ -163,7 +163,7 @@ func (o Options) health(w http.ResponseWriter, r *http.Request) {
 var page = template.Must(template.New("p").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Oprelease</title>
 <style>*{box-sizing:border-box}body{font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f6f7f9;color:#1b1f24}a{color:#3b5bdb}
 header{background:#141a26;color:#fff;display:flex;align-items:center;gap:18px;padding:0 20px;height:52px}header b{font-size:16px}header b span{color:#8ea6ff}header a{color:#c9d1dc;text-decoration:none}header .who{margin-left:auto;color:#c9d1dc}
-main{max-width:1180px;margin:0 auto;padding:22px 20px 60px}h1{font-size:20px;margin:0 0 12px}h2{font-size:14px;margin:0 0 6px}.card{background:#fff;border:1px solid #e3e7ec;border-radius:10px;padding:16px;margin-bottom:14px;overflow-x:auto}
+main{padding:22px clamp(20px,2.5vw,60px) 60px}h1{font-size:20px;margin:0 0 12px}h2{font-size:14px;margin:0 0 6px}.card{background:#fff;border:1px solid #e3e7ec;border-radius:10px;padding:16px;margin-bottom:14px;overflow-x:auto}
 .signin{max-width:400px;margin:12vh auto 0;padding:28px;text-align:center}.signin p{color:#5f6b7a;margin:0 0 20px}.btn{display:block;background:#3b5bdb;color:#fff;border-radius:7px;padding:10px 14px;text-decoration:none;font-weight:600}
 table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid #e3e7ec;text-align:left;vertical-align:top}th{color:#5f6b7a;font-size:12px}
 .succeeded{color:#137333}.blocked,.rolled_back{color:#a05a00}.failed,.rollback_failed{color:#c5221f}code{font-size:12px}</style></head><body>
