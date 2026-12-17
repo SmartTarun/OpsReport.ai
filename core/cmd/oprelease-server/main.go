@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
@@ -33,6 +35,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
@@ -60,6 +63,21 @@ func secret(k string) (string, error) {
 		return strings.TrimSpace(string(b)), err
 	}
 	return os.Getenv(k), nil
+}
+
+// secretsKey is the key that encrypts stored provider keys: 32 bytes as
+// base64 in OPRELEASE_SECRETS_KEY (or _FILE). nil means the store keeps a
+// generated key next to its data.
+func secretsKey() ([]byte, error) {
+	v, err := secret("OPRELEASE_SECRETS_KEY")
+	if err != nil || strings.TrimSpace(v) == "" {
+		return nil, err
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
+	if err != nil || len(b) != 32 {
+		return nil, errors.New("OPRELEASE_SECRETS_KEY must be 32 bytes in base64 (create one with: openssl rand -base64 32)")
+	}
+	return b, nil
 }
 
 func readHex(path string, n int) ([]byte, error) {
@@ -246,20 +264,42 @@ func run() error {
 		}
 		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
 	}
+	// The model behind the assistant and the coding agent. The default is a
+	// local one (Ollama), so no data leaves the machine and there is no
+	// per-token cost; Settings > AI provider can switch to the customer's own
+	// account, with its key encrypted at rest.
+	aiKey, err := secretsKey()
+	if err != nil {
+		return err
+	}
+	ai, err := llm.OpenStore(filepath.Join(dataDir, "ai"), aiKey)
+	if err != nil {
+		return err
+	}
+	model := &llm.Switch{Store: ai}
+	if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
+		url := env("OPRELEASE_AI_URL", "http://localhost:11434")
+		model.Default = llm.Ollama{URL: url, Model: m}
+		opts.AIDefault = &llm.Config{Kind: llm.KindOllama, Model: m, BaseURL: url}
+	}
+	schemaURL := baseURL + "/schema/oprelease.json"
+	opts.AISettings = ai
+	if opts.Repos != nil {
+		props, err := codeagent.OpenStore(filepath.Join(dataDir, "agent"), signer, trust)
+		if err != nil {
+			return err
+		}
+		opts.Agent, opts.Proposals = &codeagent.Engine{LLM: model, SchemaURL: schemaURL}, props
+	}
 	// FDE workspace: customer engagements, documents, business requirements
-	// and the engagement assistant on a local model (Ollama), so customer
-	// data never leaves the machine and there is no per-token cost.
+	// and the engagement assistant.
 	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
 		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
 		if err != nil {
 			return err
 		}
 		opts.Engagements = es
-		as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: strings.TrimRight(baseURL, "/") + "/schema/oprelease.json"}
-		if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
-			as.LLM = assistant.Ollama{URL: env("OPRELEASE_AI_URL", "http://localhost:11434"), Model: m}
-		}
-		opts.Assistant = as
+		opts.Assistant = &assistant.Assistant{Eng: es, LLM: model, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: schemaURL}
 	}
 	// Release graph: an embedded SQLite read model (no extra service to run,
 	// works air-gapped). The systems of record stay authoritative.

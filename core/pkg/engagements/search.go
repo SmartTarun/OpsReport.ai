@@ -9,7 +9,7 @@ import (
 
 // Chunk is a searchable piece of a document or requirement.
 type Chunk struct {
-	Kind  string `json:"kind"` // doc | requirement
+	Kind  string `json:"kind"` // doc | requirement | live (a delivery fact cited by the assistant)
 	Ref   string `json:"ref"`  // document or requirement id
 	Title string `json:"title"`
 	N     int    `json:"n"` // chunk number within the source
@@ -20,6 +20,8 @@ type Chunk struct {
 type Hit struct {
 	Chunk
 	Score float64 `json:"score"`
+	// Label is how an assistant answer cites this source ("D1", "L2").
+	Label string `json:"label,omitempty"`
 }
 
 var stop = map[string]bool{}

@@ -69,6 +69,10 @@ review branch. It runs on a local Llama model through Ollama
 customer data leaves the machine and there is no per-token cost; without a
 model it answers from search. Open `/console/` (My day).
 
+The repository editor has a coding agent that uses the same model, or your own
+Claude, OpenAI, Azure OpenAI, Gemini, Bedrock or Mistral account:
+[docs/AGENT.md](docs/AGENT.md).
+
 ## Release graph (Explorer)
 
 Oprelease keeps a connected model of everything it knows: repositories,
