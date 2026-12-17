@@ -60,7 +60,6 @@ async function viewCode(owner, name, query) {
   document.getElementById("main").className = "wide";
   document.getElementById("main").replaceChildren(h("div", { class: "rlayout" }, side, body));
 
-  if (repo.empty && view === "files") return emptyRepo(body, repo);
   if (view === "files") return filesView(body, repo, ref, info, q, link);
   if (view === "commits") return q.get("commit") ? commitView(body, repo, ref, q.get("commit"), q.get("file"), link) : commitsView(body, repo, ref, info, link);
   if (view === "pushes") return pushesView(body, repo, link);
@@ -69,20 +68,11 @@ async function viewCode(owner, name, query) {
   if (view === "pipelines") return pipelinesView(body, repo, ref, link);
 }
 
-function emptyRepo(body, repo) {
-  body.append(h("div", { class: "card" }, h("h1", {}, repo.fullName), h("p", { class: "sub" }, "Empty repository. Push to it, or create the first file in the browser."),
-    h("pre", {}, `git remote add oprelease ${repo.cloneUrl}\ngit push oprelease ${repo.defaultBranch}\n# username: ${me}, password: a personal access token`),
-    h("button", { class: "primary", onclick: async () => {
-      const path = "README.md";
-      try { await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: repo.defaultBranch, message: "Add README", writes: { [path]: `# ${repo.name}\n` } } });
-        toast("Created README.md"); route(); } catch (e) { toast(e.message); } } }, "Create README.md")));
-}
-
 // ---------- Files: explorer + editor ----------
 async function filesView(body, repo, ref, info, q, link) {
   const w = workspace(repo.fullName, ref);
   w.head = (info.branches.find((b) => b.name === ref) || {}).commit || "";
-  [w.files] = await Promise.all([api(`/api/repos/${repo.owner}/${repo.name}/files?ref=${encodeURIComponent(ref)}`), loadMonaco()]);
+  [w.files] = await Promise.all([repo.empty ? [] : api(`/api/repos/${repo.owner}/${repo.name}/files?ref=${encodeURIComponent(ref)}`), loadMonaco()]);
   const monaco = window.monaco;
   monaco.editor.setTheme("vs-dark");
 
@@ -128,7 +118,7 @@ async function filesView(body, repo, ref, info, q, link) {
       model = monaco.editor.createModel(text, langOf(path), monaco.Uri.parse("repo:///" + path));
       model.onDidChangeContent(() => {
         const v = model.getValue();
-        if (v === w.originals.get(path)) w.edits.delete(path); else w.edits.set(path, v);
+        if (v === w.originals.get(path) && w.files.includes(path)) w.edits.delete(path); else w.edits.set(path, v);
         renderTabs(); renderSide(); renderToolbar(); renderStatus();
         if (isPipeline(path)) { clearTimeout(model.vt); model.vt = setTimeout(() => validate(path, model), 400); }
       });
@@ -199,6 +189,10 @@ async function filesView(body, repo, ref, info, q, link) {
       }
     };
     walk(tree(), "", 0);
+    if (!rows.length && !w.deleted.size) rows.push(h("div", { class: "trow mute", style: "white-space:normal" }, `Empty repository. Click + to add the first file, then commit it to ${ref}.`),
+      h("button", { class: "newfile", onclick: newFile }, "+ New file"),
+      h("div", { class: "trow mute small", style: "white-space:normal" }, "Or push with git:"),
+      h("div", { class: "trow small", style: "white-space:normal;word-break:break-all" }, h("code", {}, `git push ${repo.cloneUrl} ${ref}`)));
     const del = [...w.deleted].map((f) => h("div", { class: "trow file del", style: "padding-left:20px", title: f }, h("span", { class: "fico" }, "●"), f, h("span", { class: "flag" }, "D")));
     explorer.replaceChildren(
       h("div", { class: "exhead" }, h("span", {}, "EXPLORER · " + repo.name.toUpperCase()),
@@ -215,7 +209,7 @@ async function filesView(body, repo, ref, info, q, link) {
       if (w.files.includes(p) && !w.deleted.has(p)) return open(p);
       w.originals.set(p, ""); w.edits.set(p, ""); w.deleted.delete(p);
       p.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, "");
-      open(p);
+      open(p).then(renderToolbar);
     } });
     explorer.insertBefore(input, explorer.children[1]); input.focus();
   }
@@ -370,7 +364,7 @@ async function filesView(body, repo, ref, info, q, link) {
     const n = w.dirtyCount();
     const sel = h("select", { disabled: n > 0, title: n ? "Commit or discard your changes before switching branch" : "Switch branch",
       onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view: "files" })) },
-      ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+      ...branchList(info, ref).map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
     toolbar.replaceChildren(...[sel, h("span", { class: "mute small grow" }, "Clone ", h("code", {}, repo.cloneUrl)),
       n ? h("button", { onclick: discard }, "Discard") : null,
       h("button", { class: "primary", disabled: !n, onclick: () => commitPanel(body, repo, ref, w, () => route()) }, n ? `Commit ${n} change${n > 1 ? "s" : ""}` : "No changes")].filter(Boolean));
@@ -482,14 +476,39 @@ async function pushesView(body, repo, link) {
       : h("div", { class: "empty" }, "No pushes yet.")));
 }
 
+// branchList is the branches to offer; an empty repository has none yet,
+// but its default branch is where the first commit goes.
+function branchList(info, ref) { return info.branches.length ? info.branches : [{ name: ref }]; }
+
 function branchSelect(repo, ref, info, view) {
   return h("select", { onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view })) },
-    ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+    ...branchList(info, ref).map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
 }
 
 async function branchesView(body, repo, info, link) {
+  if (!info.branches.length) {
+    return body.append(h("div", { class: "card" }, h("h1", {}, "Branches"),
+      h("p", { class: "sub" }, `This repository is empty. A branch starts from a commit, so add a first file to ${repo.defaultBranch} before creating a branch.`),
+      h("a", { class: "btn primary", href: link({ view: "files" }) }, "+ Add the first file")));
+  }
   const cs = await Promise.all(info.branches.map((b) => api(`/api/repos/${repo.owner}/${repo.name}/commits/${b.commit}`)));
+  const name = h("input", { class: "brname", placeholder: "feature/my-change", "aria-label": "New branch name" });
+  const from = h("select", { "aria-label": "Create from" }, ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === info.ref }, "from ⑂ " + b.name)),
+    h("option", { value: "" }, "from a commit…"));
+  const sha = h("input", { class: "brname mono", placeholder: "full commit SHA", style: "display:none", "aria-label": "Commit SHA" });
+  from.addEventListener("change", () => { sha.style.display = from.value ? "none" : ""; });
+  const create = async (e) => {
+    e.preventDefault();
+    const n = name.value.trim(), src = from.value || sha.value.trim();
+    if (!n) return toast("Name the branch");
+    try {
+      const b = await api(`/api/repos/${repo.owner}/${repo.name}/branches`, { method: "POST", body: { name: n, from: src } });
+      toast(`Created ${b.name} at ${short(b.commit, 8)}`);
+      location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" });
+    } catch (err) { toast(err.message); }
+  };
   body.append(h("div", { class: "card" }, h("h1", {}, "Branches"), h("p", { class: "sub" }, `${repo.defaultBranch} is the default branch. Pushes to release branches start releases.`),
+    h("form", { class: "row newbranch", onsubmit: create }, name, from, sha, h("button", { class: "primary", type: "submit" }, "New branch")),
     h("table", {}, h("tr", {}, ...["Branch", "Last commit", "Author", "Updated", ""].map((t) => h("th", {}, t))),
       ...info.branches.map((b, i) => h("tr", {}, h("td", {}, h("b", {}, b.name), b.name === repo.defaultBranch ? [" ", h("span", { class: "chip" }, "default")] : null),
         h("td", {}, h("a", { href: `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "commits", commit: b.commit }), class: "mono" }, short(b.commit, 8)), " ", cs[i].subject),

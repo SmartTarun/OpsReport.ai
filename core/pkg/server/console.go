@@ -240,6 +240,24 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, http.StatusCreated, map[string]string{"sha": sha})
 		})
+		// New branch from a branch or a commit. Only creates: an existing
+		// branch is never moved (409), and an empty repository needs a first
+		// commit (409).
+		api("POST /api/repos/{owner}/{name}/branches", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Name string `json:"name"`
+				From string `json:"from"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			b, err := rp.CreateBranch(r.Context(), r.PathValue("owner"), r.PathValue("name"), strings.TrimSpace(in.Name), strings.TrimSpace(in.From), login(r))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusCreated, b)
+		})
 		api("GET /api/repos/{owner}/{name}/pushes", func(w http.ResponseWriter, r *http.Request) {
 			ps, err := rp.Pushes(r.Context(), r.PathValue("owner"), r.PathValue("name"), 100)
 			if err != nil {
@@ -370,7 +388,7 @@ func gitCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef), errors.Is(err, gitserver.ErrEmptyCommit):
 		return http.StatusBadRequest
-	case errors.Is(err, gitserver.ErrStale):
+	case errors.Is(err, gitserver.ErrStale), errors.Is(err, gitserver.ErrBranchExists), errors.Is(err, gitserver.ErrEmptyRepo):
 		return http.StatusConflict
 	case errors.Is(err, gitserver.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
