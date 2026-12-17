@@ -282,7 +282,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
+	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {
@@ -331,5 +331,36 @@ func TestConsole_WebEditorCommitStartsRelease(t *testing.T) {
 	c.call("bob", "GET", "/api/repos/tarun/infra/pushes", nil, &pushes)
 	if len(pushes) != 2 || pushes[0].Via != "web editor" {
 		t.Fatalf("%+v", pushes)
+	}
+}
+
+func TestConsole_CreateBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	c := setupConsole(t)
+	c.call("tarun", "POST", "/api/repos", map[string]string{"Name": "infra"}, nil)
+	var res map[string]any
+	// An empty repository explains what to do first.
+	if code := c.call("tarun", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "dev", "from": "main"}, &res); code != 409 ||
+		!strings.Contains(res["error"].(string), "first file") {
+		t.Fatalf("empty repo: %d %v", code, res)
+	}
+	var cm map[string]string
+	c.call("tarun", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "message": "Add README", "writes": map[string]string{"README.md": "# hi\n"}}, &cm)
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "feature/vpc", "from": "main"}, &res); code != 201 ||
+		res["name"] != "feature/vpc" || res["commit"] != cm["sha"] {
+		t.Fatalf("%d %v", code, res)
+	}
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "feature/vpc", "from": "main"}, &res); code != 409 {
+		t.Fatalf("duplicate: %d %v", code, res)
+	}
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "bad name", "from": "main"}, &res); code != 400 {
+		t.Fatalf("bad name: %d %v", code, res)
+	}
+	var info struct{ Branches []gitserver.Branch }
+	c.call("bob", "GET", "/api/repos/tarun/infra", nil, &info)
+	if len(info.Branches) != 2 {
+		t.Fatalf("%+v", info)
 	}
 }
