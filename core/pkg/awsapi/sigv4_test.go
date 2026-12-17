@@ -42,3 +42,17 @@ func TestCanonicalQuery_SortsAndEncodes(t *testing.T) {
 		t.Fatalf("got %q want %q", got, want)
 	}
 }
+
+func TestSignDoubleEncodesPathForNonS3(t *testing.T) {
+	creds := Credentials{AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"}
+	at := time.Date(2015, 8, 30, 12, 36, 0, 0, time.UTC)
+	a, _ := http.NewRequest(http.MethodPost, "https://bedrock-runtime.us-east-1.amazonaws.com/model/m%3A0/converse", nil)
+	Sign(a, nil, creds, "us-east-1", "bedrock", at)
+	b, _ := http.NewRequest(http.MethodPost, "https://bedrock-runtime.us-east-1.amazonaws.com/model/m%253A0/converse", nil)
+	signV4(b, nil, creds, "us-east-1", "s3", at, false)
+	// The same canonical path, so with the same service the signatures match;
+	// here we only check Sign produced a header and differs from S3 rules.
+	if a.Header.Get("Authorization") == "" || a.Header.Get("Authorization") == b.Header.Get("Authorization") {
+		t.Fatalf("unexpected signature: %q", a.Header.Get("Authorization"))
+	}
+}

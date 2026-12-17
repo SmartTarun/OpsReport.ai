@@ -22,7 +22,7 @@ function kpi(n, label, href) { return h(href ? "a" : "div", { class: "kpibox", h
 function aiBadge(st) {
   if (!st || st.mode === "off") return h("span", { class: "chip" }, "assistant off");
   return h("span", { class: "chip " + (st.mode === "model" ? "succeeded" : "queued"), title: st.detail || "" },
-    st.mode === "model" ? `${st.model} · local` : "offline mode");
+    st.mode === "model" ? st.model : "offline mode");
 }
 
 // ---------- My day ----------
@@ -204,7 +204,7 @@ function msgView(m, e) {
   const mine = m.role === "user";
   return h("div", { class: "msg " + (mine ? "me" : "ai") }, h("div", { class: "who small mute" }, mine ? m.author : `Assistant · ${m.mode === "offline" ? "offline search" : m.mode}`),
     h("div", { class: "bubble" }, m.text),
-    m.sources && m.sources.length ? h("div", { class: "srcs" }, ...m.sources.slice(0, 4).map((s, i) => h("span", { class: "src", title: s.text.slice(0, 400) }, `D${i + 1} · ${s.title}`))) : null,
+    m.sources && m.sources.length ? h("div", { class: "srcs" }, ...m.sources.map((s, i) => h("span", { class: "src", title: s.text.slice(0, 400) }, `${s.label || "D" + (i + 1)} · ${s.title}`))) : null,
     m.deliverable ? h("a", { class: "btn", href: engHref(e.id, "deliverables") }, "Review the draft →") : null);
 }
 
@@ -239,7 +239,7 @@ async function tabAssistant(body, e) {
   const c = chatBox(e, msgs);
   body.append(h("div", { class: "card chat" },
     h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(st)),
-    h("p", { class: "small mute", style: "margin:4px 0 8px" }, st.mode === "model" ? "Answers come from a local model and cite the documents [D], requirements [R] and live delivery data [L] they use."
+    h("p", { class: "small mute", style: "margin:4px 0 8px" }, st.mode === "model" ? `Answers come from ${st.model} (${st.detail}) and cite the documents [D], requirements [R] and live delivery data [L] they use.`
       : "No local model is answering, so answers come from search and live data. Start Ollama and run `ollama pull llama3.1:8b` for written answers." + (st.model ? ` (${st.detail})` : "")),
     c.log, c.sugg, c.form,
     h("p", { class: "small mute", style: "margin:6px 0 0" }, "The assistant is read-only. Anything it drafts waits for a signed sign-off on the Deliverables tab.")));

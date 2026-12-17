@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 )
 
@@ -40,12 +41,16 @@ type Status struct {
 // Status reports whether a local model is answering.
 func (a *Assistant) Status(ctx context.Context) Status {
 	if a.LLM == nil {
-		return Status{Mode: "offline", Detail: "no local model configured; answers come from search and live data"}
+		return Status{Mode: "offline", Detail: "no model configured; answers come from search and live data"}
 	}
 	if err := a.LLM.Ready(ctx); err != nil {
 		return Status{Mode: "offline", Model: a.LLM.Name(), Detail: err.Error()}
 	}
-	return Status{Mode: "model", Model: a.LLM.Name(), Detail: "running locally through Ollama; no data leaves this machine"}
+	detail := "model is ready"
+	if d, ok := a.LLM.(llm.Describer); ok {
+		detail = d.Describe()
+	}
+	return Status{Mode: "model", Model: a.LLM.Name(), Detail: detail}
 }
 
 const systemPrompt = `You are the Oprelease engagement assistant for a Forward Deployed Engineer (FDE).
@@ -75,10 +80,24 @@ func Intent(q string) string {
 
 // context is what one answer is grounded in.
 type grounding struct {
-	Hits  []engagements.Hit
+	Hits  []engagements.Hit // labelled D1, D2, ... by ground
 	Reqs  []engagements.Requirement
 	Facts []Fact
 }
+
+// sources is the list shown under an answer: every document passage and live
+// fact that was in the context, under the label the context gave it.
+func (g grounding) sources() []engagements.Hit {
+	out := append([]engagements.Hit(nil), g.Hits...)
+	for _, f := range g.Facts {
+		out = append(out, engagements.Hit{Chunk: engagements.Chunk{Kind: "live", Ref: f.ID, Title: f.Title, Text: f.Text}, Label: f.ID})
+	}
+	return out
+}
+
+// citeRE matches citation labels. They are numbered per answer, so labels in
+// earlier answers would point at the wrong sources if a model saw them again.
+var citeRE = regexp.MustCompile(`\s*\[[DRL]\d+(?:\s*,\s*[DRL]\d+)*\]`)
 
 func (g grounding) render(e engagements.Engagement) string {
 	var b strings.Builder
@@ -110,8 +129,8 @@ func (g grounding) render(e engagements.Engagement) string {
 	if len(g.Hits) == 0 {
 		b.WriteString("(no matching passages)\n")
 	}
-	for i, h := range g.Hits {
-		fmt.Fprintf(&b, "[D%d] %s:\n%s\n", i+1, h.Title, h.Text)
+	for _, h := range g.Hits {
+		fmt.Fprintf(&b, "[%s] %s:\n%s\n", h.Label, h.Title, h.Text)
 	}
 	b.WriteString("\nLIVE DELIVERY DATA:\n")
 	if len(g.Facts) == 0 {
@@ -124,7 +143,11 @@ func (g grounding) render(e engagements.Engagement) string {
 }
 
 func (a *Assistant) ground(e engagements.Engagement, q string) grounding {
-	return grounding{Hits: a.Eng.Search(e.ID, q, 6), Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
+	hits := a.Eng.Search(e.ID, q, 6)
+	for i := range hits {
+		hits[i].Label = fmt.Sprintf("D%d", i+1)
+	}
+	return grounding{Hits: hits, Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
 }
 
 // Ask records the user's question and the assistant's answer. Requests to
@@ -163,11 +186,15 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 			Text: draftReply(d)})
 	}
 	g := a.ground(e, question)
-	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.Hits}
+	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.sources()}
 	if st := a.Status(ctx); st.Mode == "model" {
 		msgs := []ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT:\n" + g.render(e)}}
 		for _, h := range history {
-			msgs = append(msgs, ChatMessage{Role: h.Role, Content: h.Text})
+			text := h.Text
+			if h.Role == "assistant" {
+				text = citeRE.ReplaceAllString(text, "")
+			}
+			msgs = append(msgs, ChatMessage{Role: h.Role, Content: text})
 		}
 		msgs = append(msgs, ChatMessage{Role: "user", Content: question})
 		text, err := a.LLM.Chat(ctx, msgs)
@@ -215,7 +242,7 @@ func offlineAnswer(e engagements.Engagement, q string, g grounding) string {
 		if i == 3 {
 			break
 		}
-		fmt.Fprintf(&b, "\n• [D%d] %s: %s", i+1, h.Title, clip(h.Text, 260))
+		fmt.Fprintf(&b, "\n• [%s] %s: %s", h.Label, h.Title, clip(h.Text, 260))
 	}
 	if len(g.Hits) == 0 {
 		b.WriteString("\n• No document passage matches. Upload the SOW, requirements or meeting notes on the Documents tab.")
