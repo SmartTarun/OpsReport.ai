@@ -1,6 +1,8 @@
 package server
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
@@ -139,6 +141,34 @@ func TestRolesAndTeams(t *testing.T) {
 	}
 	if qa.ID == "" {
 		t.Fatal("no qa deployment")
+	}
+	// What the console shows: maya's inbox says she cannot decide; sam's says he can.
+	var inbox []lifecycle.InboxItem
+	c.call("maya", "GET", "/api/approvals", nil, &inbox)
+	if len(inbox) != 1 || inbox[0].CanDecide || !strings.Contains(inbox[0].Why, "does not approve qa") {
+		t.Fatalf("maya's inbox: %+v", inbox)
+	}
+	c.call("sam", "GET", "/api/approvals", nil, &inbox)
+	if len(inbox) != 1 || !inbox[0].CanDecide {
+		t.Fatalf("sam's inbox: %+v", inbox)
+	}
+	var perms struct {
+		Release          map[string]map[string][]rbac.Action `json:"release"`
+		Code             map[string]bool                     `json:"code"`
+		Engagements      map[string][]rbac.Action            `json:"engagements"`
+		CreateEngagement bool                                `json:"createEngagement"`
+	}
+	c.call("maya", "GET", "/api/permissions", nil, &perms)
+	if q := perms.Release["o/app"]["qa"]; !slices.Contains(q, rbac.Promote) || slices.Contains(q, rbac.Approve) || !perms.Code["o/app"] || !perms.CreateEngagement {
+		t.Fatalf("maya's permissions: %+v", perms)
+	}
+	if !slices.Contains(perms.Engagements[n1.ID], rbac.EditEngagement) || perms.Engagements[n2.ID] != nil {
+		t.Fatalf("maya's engagement permissions: %+v", perms.Engagements)
+	}
+	c.call("sam", "GET", "/api/permissions", nil, &perms)
+	if q := perms.Release["o/app"]["qa"]; slices.Contains(q, rbac.Promote) || !slices.Contains(q, rbac.Approve) || perms.Code["o/app"] || perms.CreateEngagement ||
+		slices.Contains(perms.Release["o/app"]["prod"], rbac.Approve) || slices.Contains(perms.Engagements[n1.ID], rbac.EditEngagement) {
+		t.Fatalf("sam's permissions: %+v", perms)
 	}
 	if code := c.call("maya", "POST", "/api/deployments/"+qa.ID+"/decision", map[string]string{"decision": "approve"}, &e); code != 403 {
 		t.Fatalf("FDE approved: %d %v", code, e)

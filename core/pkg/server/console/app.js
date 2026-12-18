@@ -5,6 +5,18 @@
 
 const $main = document.getElementById("main");
 let features = {}, me = "", people = { names: {}, customers: [] };
+// perms is what the signed-in person's roles allow (GET /api/permissions),
+// reloaded on every page so a role change shows at once. The console hides
+// what they cannot use; the server checks every action anyway.
+let perms = null;
+const canRelease = (repo, env, act) => !perms || ((((perms.release || {})[repoName(repo)] || {})[env] || []).includes(act));
+const canEngagement = (id, act) => !perms || (((perms.engagements || {})[id] || []).includes(act));
+const canCode = (repo) => !perms || (perms.code || {})[repoName(repo)] !== false;
+// readOnly marks the page as view-only for this person and says why.
+function readOnly(cls, why) {
+  $main.classList.add("readonly", cls);
+  $main.prepend(h("div", { class: "card small readonlynote" }, "You can view this. ", why));
+}
 // personName shows a login as the person's name, when the server knows it.
 const personName = (l) => (l && people.names && people.names[l]) || l || "";
 
@@ -71,8 +83,9 @@ function envCard(repo, es, next, envInfo) {
     h("a", { href: "#/releases/" + lat.releaseId, class: "mono" }, short(lat.commit, 8)), " ", chip(lat.status),
     lat.status === "awaiting_approval" ? h("span", { class: "mute" }, ` ${lat.approvers.length}/${lat.requiredApprovals}`) : null));
   if (cur && next && !(next.latest && next.latest.releaseId === cur.releaseId && next.latest.status !== "failed" && next.latest.status !== "rejected")) {
-    box.append(h("div", { style: "margin-top:8px" }, h("button", { class: "primary", onclick: () => promote(cur.releaseId, next.environment) },
-      "Promote to " + next.environment)));
+    box.append(h("div", { style: "margin-top:8px" }, canRelease(repo, next.environment, "release.promote")
+      ? h("button", { class: "primary", onclick: () => promote(cur.releaseId, next.environment) }, "Promote to " + next.environment)
+      : h("span", { class: "small mute" }, "Ready for " + next.environment + " (your role cannot promote here)")));
   }
   return box;
 }
@@ -177,12 +190,12 @@ async function viewRepos() {
     if (repos.some((r) => r.fullName === `${me}/${name.value}`)) return toast(`${me}/${name.value} already exists`);
     try { const r = await api("/api/repos", { method: "POST", body: { Name: name.value } }); location.hash = `#/repos/${r.fullName}`; } catch (err) { toast(err.message); } };
   page("Repositories", "Git repositories hosted by Ops-release.ai. A push to the default branch starts a release, exactly like a GitHub webhook.",
-    h("form", { class: "card row", onsubmit: create }, h("b", {}, "New repository"), h("span", { class: "mute" }, me + " /"), name, h("button", { class: "primary" }, "Create")),
+    !perms || perms.createRepo ? h("form", { class: "card row", onsubmit: create }, h("b", {}, "New repository"), h("span", { class: "mute" }, me + " /"), name, h("button", { class: "primary" }, "Create")) : null,
     h("div", { class: "card" }, repos.length ? h("table", {}, h("tr", {}, ...["Repository", "Default branch", "Clone URL", ""].map((t) => h("th", {}, t))),
       ...repos.map((r) => h("tr", {}, h("td", {}, h("a", { href: "#/repos/" + r.fullName }, r.fullName)), h("td", {}, r.defaultBranch),
         h("td", {}, h("code", {}, r.cloneUrl)), h("td", {}, r.empty ? chip("empty") : null))))
       : h("div", { class: "empty" }, "No repositories yet.")),
-    await tokensCard());
+    !perms || perms.tokens ? await tokensCard() : null);
 }
 
 async function tokensCard() {
@@ -274,6 +287,10 @@ async function route() {
   renderNav(top);
   document.querySelector("header").classList.remove("open");
   $main.className = "";
+  perms = await api("/api/permissions").catch(() => null);
+  // The corner assistant shows only to people who may ask it somewhere.
+  const fab = document.querySelector(".chatfab");
+  if (fab && perms) fab.style.display = !Object.values(perms.engagements || {}).some((a) => a.includes("assistant.ask")) && Object.keys(perms.engagements || {}).length > 0 ? "none" : "";
   try {
     if (features.customer && sectionOf(top) && !CUSTOMER_PAGES.includes(top) && !(top === "releases" && parts[1]))
       return page("This page is for the delivery team", "Your account can see your engagements, what waits for your sign-off and the audit trail.", h("a", { class: "btn", href: "#/home" }, "Go to Home"));

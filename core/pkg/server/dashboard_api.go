@@ -41,7 +41,7 @@ func (o Options) registerDashboard(mux *http.ServeMux) {
 		var inbox []lifecycle.InboxItem
 		var live []lifecycle.RepoOverview
 		if o.Lifecycle != nil {
-			inbox, live = o.Lifecycle.Inbox(login(r)), o.Lifecycle.Overview()
+			inbox, live = o.roleInbox(login(r), o.Lifecycle.Inbox(login(r))), o.Lifecycle.Overview()
 		}
 		out := []engagementBoard{}
 		for _, e := range es.List() {

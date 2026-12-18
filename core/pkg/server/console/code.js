@@ -69,6 +69,7 @@ async function viewCode(owner, name, query) {
   const body = h("section", { class: "rbody" });
   document.getElementById("main").className = "wide";
   document.getElementById("main").replaceChildren(h("div", { class: "rlayout" }, side, body));
+  if (!canCode(repo.fullName)) readOnly("codero", "Your role does not allow changes to this repository.");
 
   if (view === "files") return filesView(body, repo, ref, info, q, link);
   if (view === "commits") return q.get("commit") ? commitView(body, repo, ref, q.get("commit"), q.get("file"), link) : commitsView(body, repo, ref, info, link);
