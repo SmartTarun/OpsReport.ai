@@ -378,8 +378,8 @@ async function filesView(body, repo, ref, info, q, link) {
     status.replaceChildren(...[h("span", { class: "sbtn", onclick: () => palette(">", "Switch branch") }, "⑂ " + ref + (w.dirtyCount() ? "*" : "")), h("span", {}, short(w.head, 8)),
       h("span", { class: "sbtn", title: "Problems", onclick: () => { renderProblems(); problemsEl.style.display = problemsEl.style.display ? "" : "none"; } }, `✕ ${np}`),
       h("span", { class: "grow" }, w.dirtyCount() ? `${w.dirtyCount()} pending change(s)` : ""),
-      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Oprelease pipeline" : m.getLanguageId()) : null,
-      h("span", { class: "sbrand" }, "◆ Oprelease")].filter(Boolean));
+      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Ops-release.ai pipeline" : m.getLanguageId()) : null,
+      h("span", { class: "sbrand" }, "◆ Ops-release.ai")].filter(Boolean));
   }
   const agent = features.agent ? codeAgent({ repo, ref, w, panel: explorer, original, setText, show: () => showSide("agent") }) : null;
   renderToolbar(); renderSide(); renderTabs(); renderStatus();

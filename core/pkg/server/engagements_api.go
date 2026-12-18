@@ -26,7 +26,7 @@ func engCode(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, engagements.ErrState):
 		return http.StatusConflict
-	case errors.Is(err, engagements.ErrSelfSignOff):
+	case errors.Is(err, engagements.ErrSelfSignOff), errors.Is(err, engagements.ErrNotSample):
 		return http.StatusForbidden
 	}
 	return gitCode(err)
@@ -124,6 +124,25 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		}
 		o.reindex()
 		writeJSON(w, http.StatusCreated, e)
+	})
+	// The sample engagement: a filled-in workspace a new user can explore,
+	// then delete in one click.
+	api("POST /api/engagements/sample", func(w http.ResponseWriter, r *http.Request) {
+		e, err := es.CreateSample(login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusCreated, e)
+	})
+	api("DELETE /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if err := es.DeleteSample(r.PathValue("id"), login(r)); err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		w.WriteHeader(http.StatusNoContent)
 	})
 	api("GET /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if e, ok := eng(w, r); ok {
