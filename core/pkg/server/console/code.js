@@ -285,7 +285,7 @@ async function filesView(body, repo, ref, info, q, link) {
       if (!msg.value.trim()) return toast("Write a commit message");
       try {
         const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: Object.fromEntries(w.edits), deletes: [...w.deleted] } });
-        toast(`Committed ${short(r.sha, 8)}. A release was started.`); w.dispose(); ws = null; route();
+        toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`); w.dispose(); ws = null; route();
       } catch (e) { toast(e.message); }
     };
     fill(explorer, h("div", { class: "exhead" }, h("span", {}, "SOURCE CONTROL")),
@@ -408,7 +408,7 @@ function commitPanel(body, repo, ref, w, done) {
     const writes = Object.fromEntries(w.edits);
     try {
       const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes, deletes: [...w.deleted] } });
-      toast(`Committed ${short(r.sha, 8)}. A release was started.`);
+      toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`);
       overlay.remove(); diff && diff.dispose(); w.dispose(); ws = null; done();
     } catch (e) { toast(e.message); }
   };
