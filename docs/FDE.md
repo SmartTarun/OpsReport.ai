@@ -1,4 +1,4 @@
-# Oprelease for Forward Deployed Engineers
+# Ops-release.ai for Forward Deployed Engineers
 
 Forward Deployed Engineers live between a customer's business and their
 infrastructure. A typical week: read the statement of work and the security
@@ -8,11 +8,11 @@ and prove to the customer's auditor what changed and who allowed it. Today
 that is spread across a document drive, a ticket tool, a CI server, a cloud
 console and spreadsheets.
 
-Oprelease puts the whole engagement in one place.
+Ops-release.ai puts the whole engagement in one place.
 
 ## What an FDE gets
 
-| Need | In Oprelease |
+| Need | In Ops-release.ai |
 |------|--------------|
 | Know what needs me today | **My day**: engagements by go-live date, sign-offs waiting for me, drafts to review, latest deployments |
 | See every engagement at once | **Dashboard**: user stories by status, agreements signed or waiting, deployment approvals and monthly cost against budget, per customer |
@@ -37,7 +37,7 @@ Oprelease puts the whole engagement in one place.
 - **Runs anywhere.** One Go binary with an embedded database; works in
   disconnected customer networks.
 
-## A day with Oprelease
+## A day with Ops-release.ai
 
 1. Open **My day**: Globex goes live in 12 days, two deployments wait for my
    sign-off, Acme has two must-have requirements open.

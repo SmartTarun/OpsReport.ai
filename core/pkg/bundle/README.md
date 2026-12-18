@@ -1,4 +1,4 @@
-# Oprelease.ai open core: signed Release Bundle library
+# Ops-release.ai open core: signed Release Bundle library
 
 Go 1.24, standard library only. No enterprise imports (enforced by `tools/boundarycheck`). Packages live under `core/pkg/`.
 

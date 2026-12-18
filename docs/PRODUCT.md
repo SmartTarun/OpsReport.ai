@@ -1,6 +1,6 @@
-# Oprelease product plan
+# Ops-release.ai product plan
 
-Oprelease is one console where a forward-deployed engineer (FDE) takes
+Ops-release.ai is one console where a forward-deployed engineer (FDE) takes
 infrastructure from a commit to many customer environments and can prove, with
 signatures rather than tickets, exactly what is running where and who allowed
 it. It borrows proven ideas (Octopus lifecycles, Azure DevOps repos and
@@ -22,7 +22,7 @@ phone-friendly inbox and a signature that means something.
 ## MVP user journey (Community 1.0)
 
 1. **Install** `oprelease-server` (one Go binary or docker compose), sign in with GitHub.
-2. **Create a repository** in Oprelease (or connect a GitHub repo), create a
+2. **Create a repository** in Ops-release.ai (or connect a GitHub repo), create a
    personal access token, `git push` Terraform + `oprelease.json`.
 3. **Dev deploys automatically**: plan, signed policy verdicts, preflight,
    lease-locked apply, health verification, rollback on failure.
@@ -76,7 +76,7 @@ Enterprise. Features never move from Community to Enterprise.
 
 ### Engagement dashboard (unreleased)
 - `core/pkg/engagements`: `Summary`, a read model of one engagement's stories (business requirements by status) and agreements (statements of work, customer sign-offs on stories and deliverables). Signatures are re-verified on every read, so a changed story shows as invalid.
-- A statement of work shows as "on file": Oprelease stores it but does not record its signature.
+- A statement of work shows as "on file": Ops-release.ai stores it but does not record its signature.
 - API: `GET /api/fde/dashboard` (also waiting approvals, and the estimated monthly cost of what is live next to the budget in that release's pipeline file). Console: Dashboard page.
 - Corner chat: the engagement assistant opens from the lower-left corner of every page, for the engagement on screen or one picked from a list. It shares its conversation with the Assistant tab.
 - Console pages use the full window width, and text scales up on screens from 1800 px.
