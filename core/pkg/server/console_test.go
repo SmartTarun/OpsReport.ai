@@ -258,6 +258,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 	}
 	git("init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(w, "main.tf"), []byte("# infra\n"), 0o644)
+	os.WriteFile(filepath.Join(w, ".oprelease.yml"), []byte("version: 1\n"), 0o644) // a pipeline file: there is something to release
 	git("add", ".")
 	git("commit", "-qm", "init")
 	sha := git("rev-parse", "HEAD")
@@ -312,7 +313,7 @@ func TestConsole_WebEditorCommitStartsRelease(t *testing.T) {
 	c.call("tarun", "POST", "/api/repos", map[string]string{"Name": "infra"}, nil)
 	var res map[string]string
 	if code := c.call("tarun", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "message": "Add main.tf",
-		"writes": map[string]string{"main.tf": "# hi\n"}}, &res); code != 201 || len(res["sha"]) != 40 {
+		"writes": map[string]string{"main.tf": "# hi\n", ".oprelease.yml": "version: 1\n"}}, &res); code != 201 || len(res["sha"]) != 40 {
 		t.Fatalf("%d %v", code, res)
 	}
 	first := res["sha"]
