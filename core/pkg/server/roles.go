@@ -28,17 +28,25 @@ func (r Roles) Admin(login string) bool {
 // customerWrites are the only changes a customer account may make.
 var customerWrites = regexp.MustCompile(`^/api/(engagements/[^/]+/(requirements/[^/]+/signoff|deliverables/[^/]+/signoff|chat)|graph/sync)$`)
 
+// teamReads are delivery-team pages a customer account cannot open: code,
+// modules, runs, access tokens and server settings.
+var teamReads = regexp.MustCompile(`^/api/(repos|modules|runs|tokens|pipeline|ai/settings|ai/providers|fde/dashboard)(/|$)`)
+
 // adminWrites change the server for everyone.
 var adminWrites = regexp.MustCompile(`^/api/ai/settings$`)
 
 // guard enforces Roles on API writes. It runs after authentication.
 func (o Options) guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := login(r)
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if o.Roles.Customer(who) && teamReads.MatchString(r.URL.Path) {
+				writeJSON(w, http.StatusForbidden, errBody("this page is for the delivery team"))
+				return
+			}
 			h.ServeHTTP(w, r)
 			return
 		}
-		who := login(r)
 		switch {
 		case o.Roles.Customer(who) && !customerWrites.MatchString(r.URL.Path):
 			writeJSON(w, http.StatusForbidden, errBody("customer accounts can view engagements, ask the assistant and give sign-offs; this change is for the delivery team"))

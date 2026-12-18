@@ -184,8 +184,21 @@ func TestEngagementsAPI_ClientDeckAndSignOffRequest(t *testing.T) {
 	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/decks", map[string]any{"kind": "other"}, nil); code != 400 {
 		t.Fatalf("unknown kind %d", code)
 	}
+	var outline struct {
+		Slides []engagements.SlideOutline `json:"slides"`
+	}
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/decks/outline", map[string]any{"kind": "handover", "assistant": true}, &outline); code != 200 || len(outline.Slides) < 4 {
+		t.Fatalf("outline %d %+v", code, outline)
+	}
+	notes := []string{"", "Edited note"}
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/decks", map[string]any{"kind": "handover", "notes": notes}, nil); code != 201 {
+		t.Fatalf("handover deck %d", code)
+	}
+	if code := c.call("tarun", "PUT", "/api/engagements/"+e.ID+"/brand/template", map[string]any{"name": "x.pptx", "contentBase64": png}, nil); code != 400 {
+		t.Fatalf("png accepted as template: %d", code)
+	}
 	var list []engagements.DeckRecord
-	if c.call("bob", "GET", "/api/engagements/"+e.ID+"/decks", nil, &list); len(list) != 1 {
+	if c.call("bob", "GET", "/api/engagements/"+e.ID+"/decks", nil, &list); len(list) != 2 {
 		t.Fatalf("customer cannot list decks: %d", len(list))
 	}
 	req, _ := http.NewRequest("GET", c.srv.URL+"/api/engagements/"+e.ID+"/decks/"+d.ID+"/file", nil)

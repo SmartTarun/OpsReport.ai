@@ -104,8 +104,9 @@ type Service struct {
 type data struct {
 	Releases    map[string]*Release    `json:"releases"`
 	Deployments map[string]*Deployment `json:"deployments"`
-	ByCommit    map[string]string      `json:"byCommit"` // repo@commit -> release id
-	Seq         int64                  `json:"seq"`
+	ByCommit    map[string]string      `json:"byCommit"`       // repo@commit -> release id
+	Seq         int64                  `json:"seq"`            // before per-kind counters
+	Seqs        map[string]int64       `json:"seqs,omitempty"` // next number by kind (rel, dep)
 }
 
 // Open loads (or creates) the service state under dir. signer attests
@@ -189,8 +190,19 @@ func (s *Service) record(kind, actor string, d map[string]string) error {
 }
 
 func (s *Service) nextID(prefix string) string {
-	s.data.Seq++
-	return fmt.Sprintf("%s-%06d", prefix, s.data.Seq)
+	// Each kind counts on its own (rel-000001, rel-000002, ...). A store
+	// written before per-kind counters continues after its old shared
+	// counter, so no id is reused.
+	if s.data.Seqs == nil {
+		s.data.Seqs = map[string]int64{}
+	}
+	n, ok := s.data.Seqs[prefix]
+	if !ok {
+		n = s.data.Seq
+	}
+	n++
+	s.data.Seqs[prefix] = n
+	return fmt.Sprintf("%s-%06d", prefix, n)
 }
 
 func cloneDep(d *Deployment) Deployment {

@@ -201,14 +201,17 @@ async function requestSignOff(e) {
   try { const r = await api(`/api/engagements/${e.id}/signoff-request`, { method: "POST", body: {} }); toast(`Sent ${nItems(r.requirements, "item")} to ${e.customer} for sign-off`); route(); }
   catch (err) { toast(err.message); }
 }
-async function makeDeck(e, btn) {
+const DECKS = [["scope-review", "Scope review"], ["golive-readiness", "Go-live readiness"], ["handover", "Hand-over"]];
+const deckFor = (stage) => stage === "go-live" ? "golive-readiness" : stage === "hypercare" || stage === "closed" ? "handover" : "scope-review";
+async function makeDeck(e, btn, kind = "scope-review", notes) {
+  const label = btn && btn.textContent;
   if (btn) { btn.disabled = true; btn.textContent = "Making the deck…"; }
   try {
-    const d = await api(`/api/engagements/${e.id}/decks`, { method: "POST", body: { kind: "scope-review" } });
+    const d = await api(`/api/engagements/${e.id}/decks`, { method: "POST", body: { kind, notes: notes || [] } });
     toast(`Deck ready: ${d.slides} slides`);
     location.href = `/api/engagements/${e.id}/decks/${d.id}/file`;
     setTimeout(route, 400);
-  } catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = "Make scope review deck"; } }
+  } catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 
 // nextStep tells the FDE the one thing that moves this engagement forward,
@@ -240,11 +243,12 @@ function nextStep(e, reqs) {
     case "go-live":
       step = e.awaitingApproval ? [`Approve ${nItems(e.awaitingApproval, "deployment")}`, "Production changes need the named approvers before they run.", go("Open approvals", "#/approvals")]
         : e.draftDeliverables ? [`Review ${nItems(e.draftDeliverables, "draft")}`, "Finish the go-live plan and runbook before the cut-over.", go("Open deliverables", engHref(e.id, "deliverables"))]
-        : ["Go live, then watch it", "When production is live, move to hypercare.", btn("Move to hypercare", () => setStage(e, "hypercare"))];
+        : ["Go live, then watch it", "Walk the customer through the readiness deck for the go or no-go. When production is live, move to hypercare.",
+          h("span", { class: "row" }, btn("Make readiness deck", (ev) => makeDeck(e, ev.target, "golive-readiness")), btn("Move to hypercare", () => setStage(e, "hypercare"), false))];
       break;
     case "hypercare":
       step = ["Hand over", "Download the evidence pack: every signature, approval and audit entry, checked. Close the engagement when the customer has it.",
-        h("span", { class: "row" }, go("Open the evidence pack", engHref(e.id, "evidence")), btn("Close the engagement", () => setStage(e, "closed"), false))];
+        h("span", { class: "row" }, btn("Make hand-over deck", (ev) => makeDeck(e, ev.target, "handover")), go("Open the evidence pack", engHref(e.id, "evidence")), btn("Close the engagement", () => setStage(e, "closed"), false))];
       break;
     default:
       step = ["This engagement is closed", "The evidence pack and every record stay here.", go("Open the evidence pack", engHref(e.id, "evidence"))];
@@ -277,12 +281,40 @@ function clientDecks(e, decks) {
       toast("Customer look saved"); route();
     } catch (err) { toast(err.message); }
   };
-  const make = h("button", { type: "button", class: "primary", onclick: (ev) => makeDeck(e, ev.target) }, "Make scope review deck");
-  return h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Client presentation"), make),
-    h("p", { class: "small mute" }, "A PowerPoint deck in the customer's colours, filled from this engagement: the scope, who signed what and when, and what you need from them. Made on this server; edit the wording in PowerPoint before you present. Each deck is kept here as a record of what the customer was shown."),
+  const kind = h("select", {}, ...DECKS.map(([k, l]) => h("option", { value: k, selected: k === deckFor(e.stage) }, l)));
+  const notesBox = h("div", {});
+  const prepare = async (useModel, ev) => {
+    const b = ev && ev.target; const label = b && b.textContent;
+    if (b) { b.disabled = true; b.textContent = useModel ? "The assistant is writing… up to a minute" : "Preparing…"; }
+    try {
+      const o = await api(`/api/engagements/${e.id}/decks/outline`, { method: "POST", body: { kind: kind.value, assistant: useModel } });
+      const areas = o.slides.map((x) => h("textarea", { rows: 3 }, x.notes));
+      notesBox.replaceChildren(h("div", { class: "notesed" },
+        h("div", { class: "row" }, h("b", { class: "grow" }, `Speaker notes: ${(DECKS.find((d) => d[0] === kind.value) || [])[1]}`),
+          useModel && !o.byModel ? h("span", { class: "small mute" }, "The assistant is not available; these are the drafted notes.") : null),
+        ...o.slides.map((x, i) => h("label", { class: "small" }, `${i + 1}. ${x.title}`, areas[i])),
+        h("div", { class: "row" }, h("button", { type: "button", class: "primary", onclick: (ev2) => makeDeck(e, ev2.target, kind.value, areas.map((a) => a.value)) }, "Make the deck"),
+          features.assistant ? h("button", { type: "button", onclick: (ev2) => prepare(true, ev2) }, "Rewrite the notes with the assistant") : null,
+          h("button", { type: "button", class: "linkish", onclick: () => notesBox.replaceChildren() }, "Cancel"))));
+    } catch (err) { toast(err.message); }
+    finally { if (b && b.isConnected) { b.disabled = false; b.textContent = label; } }
+  };
+  const template = h("input", { type: "file", accept: ".pptx,.potx" });
+  template.onchange = async () => {
+    const f = template.files[0]; if (!f) return;
+    const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); });
+    try { await api(`/api/engagements/${e.id}/brand/template`, { method: "PUT", body: { name: f.name, contentBase64: b64 } }); toast("Colours and font taken from " + f.name); route(); } catch (err) { toast(err.message); }
+  };
+  return h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Client presentation"), kind,
+      h("button", { type: "button", class: "primary", onclick: (ev) => prepare(false, ev) }, "Prepare deck"),
+      h("button", { type: "button", onclick: (ev) => makeDeck(e, ev.target, kind.value) }, "Make it now")),
+    h("p", { class: "small mute" }, "PowerPoint decks in the customer's look, filled from this engagement: scope review, go-live readiness and hand-over. Prepare a deck to read and edit the speaker notes first. Made on this server; each deck is kept here as a record of what the customer was shown."),
+    notesBox,
     h("div", { class: "row brandrow" }, h("label", { class: "small" }, "Main colour ", primary), h("label", { class: "small" }, "Accent ", accent),
       h("label", { class: "small" }, "Logo (PNG or JPEG) ", logo), b.logo ? h("img", { class: "logoprev", src: `/api/engagements/${e.id}/brand/logo?v=${Date.parse(e.updatedAt) || 0}`, alt: "Customer logo" }) : null,
       h("label", { class: "small" }, credit, " Show “Prepared with Ops-release.ai”"), h("button", { type: "button", onclick: save }, "Save look")),
+    h("div", { class: "row brandrow" }, h("label", { class: "small" }, "Or use their PowerPoint template ", template),
+      b.template ? h("span", { class: "small mute" }, `Look from ${b.template}${b.font ? ", font " + b.font : ""}`) : null),
     list);
 }
 

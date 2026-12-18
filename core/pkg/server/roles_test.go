@@ -78,3 +78,21 @@ func TestRoles_CustomerAndAdmin(t *testing.T) {
 		t.Fatalf("customer chat %d", code)
 	}
 }
+
+// Delivery-team pages stay closed to customer accounts, even by URL.
+func TestRoles_CustomerCannotReadTeamPages(t *testing.T) {
+	c := setupConsoleWith(t, func(o *Options) { o.Roles = Roles{Customers: []string{"bob"}} })
+	for _, p := range []string{"/api/repos", "/api/modules", "/api/runs", "/api/tokens", "/api/ai/settings"} {
+		if code := c.call("bob", "GET", p, nil, nil); code != http.StatusForbidden {
+			t.Errorf("customer GET %s = %d, want 403", p, code)
+		}
+		if code := c.call("alice", "GET", p, nil, nil); code == http.StatusForbidden {
+			t.Errorf("team GET %s refused", p)
+		}
+	}
+	for _, p := range []string{"/api/engagements", "/api/approvals", "/api/audit", "/api/fde/today"} {
+		if code := c.call("bob", "GET", p, nil, nil); code == http.StatusForbidden {
+			t.Errorf("customer GET %s refused", p)
+		}
+	}
+}

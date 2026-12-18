@@ -125,6 +125,17 @@ async function viewReleases() {
       : h("div", { class: "empty" }, "No releases yet.")));
 }
 
+// ---------- Runs ----------
+async function viewRuns() {
+  const runs = (await api("/api/runs")) || [];
+  const rows = runs.slice(0, 200).map((r) => h("tr", {}, h("td", { class: "mono small" }, short(r.id, 12)), h("td", { class: "nw" }, repoName(r.repo)),
+    h("td", {}, r.environment || "–"), h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)),
+    h("td", { class: "small" }, r.reason || ""), h("td", { class: "small mute nw" }, when(r.createdAt))));
+  page("Runs", "Every pipeline run: what ran, on which commit, and how it ended.",
+    h("div", { class: "card" }, runs.length ? h("table", {}, h("tr", {}, ...["Run", "Repository", "Environment", "Commit", "Status", "Why", "Started"].map((t) => h("th", {}, t))), ...rows)
+      : h("div", { class: "empty" }, "No runs yet.")));
+}
+
 async function viewRelease(id) {
   const { release: r, deployments } = await api("/api/releases/" + id);
   const byEnv = Object.fromEntries(r.phases.map((p) => [p, deployments.filter((d) => d.environment === p)]));
@@ -204,20 +215,41 @@ async function viewAudit() {
 // ---------- Shell ----------
 // Navigation follows a Forward Deployed Engineer's day.
 const routes = [
-  ["home", "My day", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
-  ["environments", "Environments", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases],
+  ["home", "Home", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
+  ["environments", "Where things are", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases], ["runs", "Runs", () => viewRuns()],
   ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data explorer", () => viewExplorer("")], ["audit", "Audit trail", viewAudit],
 ];
+// The menu has six sections; a section with several pages shows them as
+// tabs at the top of each page.
+const SECTIONS = [
+  ["Home", ["home"]], ["Engagements", ["engagements", "dashboard"]], ["Code", ["repos", "modules"]],
+  ["Releases", ["environments", "releases", "runs"]], ["Approvals", ["approvals"]], ["Admin", ["settings", "audit", "explorer"]],
+];
+const pageOK = (k) => routes.some((r) => r[0] === k) && (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k));
+const sectionOf = (k) => SECTIONS.find(([, pages]) => pages.includes(k));
+const routeLabel = (k) => (routes.find((r) => r[0] === k) || [k, k])[1];
 // Built-in repositories are stored as hosted:owner/name; people see owner/name.
 const repoName = (s) => String(s || "").replace(/^hosted:/, "");
 // A plain word, with the technical term on hover for engineers and auditors.
 const term = (plain, tech) => h("span", { class: "term", title: tech, tabindex: "0" }, plain);
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
-  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k))).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
-    k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
-    features.customer ? "" : h("a", { href: "/runs" }, "Runs"),
-    h("a", { href: "#", class: "navsignout", onclick: (ev) => { ev.preventDefault(); signOut(); } }, `Sign out (${me})`));
+  const here = sectionOf(cur);
+  document.getElementById("nav").replaceChildren(...SECTIONS.map(([label, pages]) => {
+    const ok = pages.filter(pageOK);
+    if (!ok.length) return "";
+    // A section with one page left for this account is named after that page.
+    const name = ok.length === 1 && pages.length > 1 ? routeLabel(ok[0]) : label;
+    return h("a", { href: "#/" + ok[0], class: here && here[0] === label ? "on" : "" }, name,
+      label === "Approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null);
+  }), h("a", { href: "#", class: "navsignout", onclick: (ev) => { ev.preventDefault(); signOut(); } }, `Sign out (${me})`));
+}
+// subTabs: the other pages of the current section.
+function subTabs(cur) {
+  const sec = sectionOf(cur);
+  const ok = sec ? sec[1].filter(pageOK) : [];
+  if (ok.length < 2) return null;
+  return h("div", { class: "etabs subtabs" }, ...ok.map((k) => h("a", { href: "#/" + k, class: k === cur ? "on" : "" }, routeLabel(k))));
 }
 // Customer accounts see their engagements and what waits for their sign-off.
 const CUSTOMER_PAGES = ["home", "engagements", "approvals", "audit"];
@@ -232,6 +264,8 @@ async function route() {
   document.querySelector("header").classList.remove("open");
   $main.className = "";
   try {
+    if (features.customer && sectionOf(top) && !CUSTOMER_PAGES.includes(top) && !(top === "releases" && parts[1]))
+      return page("This page is for the delivery team", "Your account can see your engagements, what waits for your sign-off and the audit trail.", h("a", { class: "btn", href: "#/home" }, "Go to Home"));
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
     else if (top === "engagements" && parts[1]) await viewEngagement(decodeURIComponent(parts[1]), parts[2]);
     else if (top === "engagements") await viewEngagements(query);
@@ -240,6 +274,8 @@ async function route() {
     else if (top === "modules") await viewModules(query);
     else if (routes.some((r) => r[0] === top)) await routes.find((r) => r[0] === top)[2]();
     else page("Page not found", "There is no page at this address. Use the menu above, or go back to the start.", h("a", { class: "btn", href: "#/" }, "Go to the start"));
+    const tabs = parts.length === 1 && subTabs(top);
+    if (tabs) $main.prepend(tabs);
     if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge((i || []).filter((x) => x.canDecide).length)).catch(() => {});
   } catch (e) { page("Something went wrong", e.message); }
 }
