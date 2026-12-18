@@ -66,7 +66,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 	if lc := o.Lifecycle; lc != nil {
 		api("GET /api/environments", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Config()) })
 		api("GET /api/overview", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Overview()) })
-		api("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Releases()) })
+		api("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeRedacted(w, http.StatusOK, lc.Releases()) })
 		api("GET /api/releases/{id}", func(w http.ResponseWriter, r *http.Request) {
 			rel, ok := lc.Release(r.PathValue("id"))
 			if !ok {
@@ -74,7 +74,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 				return
 			}
 			deps := lc.Deployments(func(d lifecycle.Deployment) bool { return d.ReleaseID == rel.ID })
-			writeJSON(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
+			writeRedacted(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
 		})
 		api("POST /api/releases/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
@@ -367,7 +367,7 @@ func login(r *http.Request) string {
 	return id.Login
 }
 
-func errBody(msg string) map[string]string { return map[string]string{"error": msg} }
+func errBody(msg string) map[string]string { return map[string]string{"error": userMessage(msg)} }
 
 func lifecycleCode(err error) int {
 	switch {
