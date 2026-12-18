@@ -33,7 +33,7 @@ func (e *Engine) process(ctx context.Context, id string) {
 		}
 		e.step(id, "deployment.started", "info", r.Environment+" "+r.DeploymentID+" of "+r.ReleaseID)
 	}
-	e.setStatus(ctx, r, github.StatusPending, "Oprelease: planning and policy checks")
+	e.setStatus(ctx, r, github.StatusPending, "Ops-release.ai: planning and policy checks")
 	work := filepath.Join(e.c.DataDir, "work", id)
 
 	final, reason := e.release(ctx, r, work)
