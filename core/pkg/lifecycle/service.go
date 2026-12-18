@@ -85,6 +85,8 @@ var (
 	ErrNotApprover   = errors.New("lifecycle: you are not an approver for this environment")
 	ErrConfigChanged = errors.New("lifecycle: configuration differs from the release's pinned configuration")
 	ErrBadTransition = errors.New("lifecycle: invalid state transition")
+	ErrNoRollback    = errors.New("lifecycle: no earlier good release to roll back to")
+	ErrInProgress    = errors.New("lifecycle: a deployment is already in progress in this environment")
 )
 
 // Service owns releases and deployments. It is safe for concurrent use.
@@ -344,6 +346,81 @@ func (s *Service) Promote(releaseID, env, by string) (Deployment, bool, error) {
 	s.recordDeployment(dep, by)
 	s.fire(dep)
 	return dep, true, nil
+}
+
+// RollbackPlan is what a rollback would do: from the release live in an
+// environment back to an earlier release that succeeded there.
+type RollbackPlan struct {
+	Repo        string     `json:"repo"`
+	Environment string     `json:"environment"`
+	From        Deployment `json:"from"` // live now
+	To          Deployment `json:"to"`   // the earlier good deployment
+}
+
+// PlanRollback picks the release to roll repo's env back to: to, when given
+// (it must have succeeded in env before), else the newest release other
+// than the live one that succeeded in env. It changes nothing.
+func (s *Service) PlanRollback(repo, env, to string) (RollbackPlan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.planRollbackLocked(repo, env, to)
+}
+
+func (s *Service) planRollbackLocked(repo, env, to string) (RollbackPlan, error) {
+	if _, ok := s.cfg.Environment(env); !ok {
+		return RollbackPlan{}, fmt.Errorf("%w: %s", ErrUnknownEnv, env)
+	}
+	var good []*Deployment
+	for _, d := range s.data.Deployments {
+		if d.Repo != repo || d.Environment != env {
+			continue
+		}
+		switch d.Status {
+		case Succeeded:
+			good = append(good, d)
+		case AwaitingApproval, Queued, Running:
+			return RollbackPlan{}, fmt.Errorf("%w: %s is %s", ErrInProgress, d.ID, d.Status)
+		}
+	}
+	slices.SortFunc(good, func(a, b *Deployment) int { return strings.Compare(b.ID, a.ID) })
+	if len(good) == 0 {
+		return RollbackPlan{}, fmt.Errorf("%w: nothing has succeeded in %s for %s", ErrNoRollback, env, repo)
+	}
+	p := RollbackPlan{Repo: repo, Environment: env, From: cloneDep(good[0])}
+	for _, d := range good[1:] {
+		if d.ReleaseID != p.From.ReleaseID && (to == "" || d.ReleaseID == to) {
+			p.To = cloneDep(d)
+			return p, nil
+		}
+	}
+	if to != "" {
+		return RollbackPlan{}, fmt.Errorf("%w: %s has not succeeded in %s before", ErrNoRollback, to, env)
+	}
+	return RollbackPlan{}, fmt.Errorf("%w: only %s has succeeded in %s", ErrNoRollback, p.From.ReleaseID, env)
+}
+
+// Rollback deploys the planned earlier release into env again. It is a new
+// deployment, so the environment's approvals apply as for any promotion,
+// and the pipeline re-checks the policy and cost gates before applying.
+func (s *Service) Rollback(repo, env, to, by string) (Deployment, RollbackPlan, error) {
+	s.mu.Lock()
+	p, err := s.planRollbackLocked(repo, env, to)
+	if err != nil {
+		s.mu.Unlock()
+		return Deployment{}, p, err
+	}
+	d := s.newDeploymentLocked(s.data.Releases[p.To.ReleaseID], env, by)
+	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
+		return Deployment{}, p, err
+	}
+	dep := cloneDep(d)
+	s.mu.Unlock()
+	_ = s.record("deployment.rollback", by, map[string]string{"deployment": dep.ID, "environment": env, "repo": repo,
+		"from": p.From.ReleaseID, "to": p.To.ReleaseID})
+	s.recordDeployment(dep, by)
+	s.fire(dep)
+	return dep, p, nil
 }
 
 func (s *Service) requirementLocked(d *Deployment) approval.Requirement {

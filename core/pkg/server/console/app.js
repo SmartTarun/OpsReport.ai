@@ -192,9 +192,9 @@ async function tokensCard() {
   const issue = async (e) => { e.preventDefault();
     const t = await api("/api/tokens", { method: "POST", body: { Label: label.value } });
     out.replaceChildren(h("div", { class: "secret" }, h("b", {}, "Copy this token now, it is shown once: "), h("code", {}, t.token),
-      h("div", { class: "small mute" }, `git clone with username ${me} and this token as the password.`))); };
+      h("div", { class: "small mute" }, `Use it as the password for git clone (username ${me}), or sign in the command line: opsrelease login --server ${location.origin} --token <token>`))); };
   const revoke = async (id) => { await api("/api/tokens/" + id, { method: "DELETE" }); route(); };
-  return h("div", { class: "card" }, h("b", {}, "Personal access tokens for Git"),
+  return h("div", { class: "card" }, h("b", {}, "Personal access tokens for Git and the command line"),
     h("form", { class: "row", style: "margin:8px 0", onsubmit: issue }, label, h("button", {}, "Create token")), out,
     toks.length ? h("table", {}, ...toks.map((t) => h("tr", {}, h("td", {}, t.label || "(no label)"), h("td", { class: "small mute" }, "created " + when(t.createdAt)),
       h("td", { class: "small mute" }, t.lastUsedAt ? "used " + when(t.lastUsedAt) : "never used"), h("td", {}, h("button", { class: "danger", onclick: () => revoke(t.id) }, "Revoke"))))) : null);

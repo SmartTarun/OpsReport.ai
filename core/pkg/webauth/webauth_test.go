@@ -134,3 +134,40 @@ func TestSession_TamperExpiryAndRevocation(t *testing.T) {
 		t.Fatal("short key accepted")
 	}
 }
+
+func TestBearerToken(t *testing.T) {
+	a := &Authenticator{AllowedLogins: []string{"maya", "gone"}, SessionKey: []byte(strings.Repeat("k", 32)),
+		Bearer: func(tok string) (string, bool) {
+			switch tok {
+			case "opr_good":
+				return "maya", true
+			case "opr_removed":
+				return "nobody", true // owner no longer allowed to sign in
+			}
+			return "", false
+		}}
+	h := a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := IdentityFrom(r.Context())
+		w.Write([]byte(id.Login))
+	}))
+	for _, c := range []struct{ header, want string }{
+		{"Bearer opr_good", "maya"}, {"Bearer opr_bad", ""}, {"Bearer opr_removed", ""}, {"Basic opr_good", ""},
+	} {
+		req := httptest.NewRequest("GET", "/api/x", nil)
+		req.Header.Set("Authorization", c.header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := map[bool]string{true: rec.Body.String(), false: ""}[rec.Code == 200]; got != c.want {
+			t.Errorf("%s: %d %q", c.header, rec.Code, rec.Body.String())
+		}
+	}
+	// Without a Bearer checker, the header is ignored and a cookie is needed.
+	a.Bearer = nil
+	req := httptest.NewRequest("GET", "/api/x", nil)
+	req.Header.Set("Authorization", "Bearer opr_good")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no bearer support: %d", rec.Code)
+	}
+}

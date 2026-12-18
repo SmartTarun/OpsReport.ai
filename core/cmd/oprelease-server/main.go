@@ -269,6 +269,7 @@ func run() error {
 			return err
 		}
 		opts.Repos, opts.Tokens, opts.GitBackend = repos, tk, env("GIT_HTTP_BACKEND", "")
+		auth.Bearer = tk.Check // the command-line tool signs in with a personal access token
 	}
 	// The model behind the assistant and the coding agent. The default is a
 	// local one (Ollama), so no data leaves the machine and there is no

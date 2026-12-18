@@ -1,6 +1,6 @@
 MODULES := ./core/... ./enterprise/... ./tools/boundarycheck/...
 
-.PHONY: all boundary vet unit integration lock-recovery core-standalone test e2e localstack-up localstack-down keys up down
+.PHONY: cli all boundary vet unit integration lock-recovery core-standalone test e2e localstack-up localstack-down keys up down
 all: boundary vet test
 
 boundary:
@@ -43,7 +43,7 @@ e2e:
 # non-root user, so the key is made readable (do not do this with real keys).
 keys:
 	mkdir -p deploy/localstack/keys
-	test -f deploy/localstack/keys/policy.key || go run ./core/cmd/oprelease keygen --out deploy/localstack/keys/policy
+	test -f deploy/localstack/keys/policy.key || go run ./core/cmd/opsrelease keygen --out deploy/localstack/keys/policy
 	chmod 0644 deploy/localstack/keys/policy.key
 
 up: keys
@@ -52,3 +52,7 @@ up: keys
 
 down:
 	$(COMPOSE) down
+
+# ---- Command line for Windows, macOS and Linux --------------------------------
+cli:
+	scripts/build-cli.sh

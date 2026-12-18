@@ -104,6 +104,38 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
 		})
+		// Roll an environment back to an earlier release that succeeded there.
+		// dryRun returns the plan only. A rollback is a new deployment: the
+		// environment's approvals and the pipeline's gates apply.
+		api("POST /api/environments/{env}/rollback", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Repo   string `json:"repo"`
+				To     string `json:"to"`
+				DryRun bool   `json:"dryRun"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			if in.Repo == "" {
+				writeJSON(w, http.StatusBadRequest, errBody("repo is required"))
+				return
+			}
+			if in.DryRun {
+				p, err := lc.PlanRollback(in.Repo, r.PathValue("env"), in.To)
+				if err != nil {
+					writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+					return
+				}
+				writeRedacted(w, http.StatusOK, map[string]any{"plan": p})
+				return
+			}
+			d, p, err := lc.Rollback(in.Repo, r.PathValue("env"), in.To, login(r))
+			if err != nil {
+				writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+				return
+			}
+			writeRedacted(w, http.StatusCreated, map[string]any{"plan": p, "deployment": d})
+		})
 		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, o.inbox(login(r))) })
 		api("POST /api/deployments/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
@@ -379,7 +411,8 @@ func lifecycleCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, lifecycle.ErrSelfApproval), errors.Is(err, lifecycle.ErrNotApprover):
 		return http.StatusForbidden
-	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition):
+	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition),
+		errors.Is(err, lifecycle.ErrNoRollback), errors.Is(err, lifecycle.ErrInProgress):
 		return http.StatusConflict
 	case errors.Is(err, lifecycle.ErrUnknownEnv), errors.Is(err, approval.ErrInvalid):
 		return http.StatusBadRequest
