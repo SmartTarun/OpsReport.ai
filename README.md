@@ -46,6 +46,13 @@ push with a personal access token); a push starts a release like a GitHub
 webhook. Open `/console/`. Root modules may declare `variable "environment"`
 to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
 
+## Sign-in, roles and FDE teams
+
+Single sign-on with any OpenID Connect provider (Entra ID, Okta, Google,
+Keycloak, ...), built-in roles scoped to a team, engagement or environment,
+identity-provider groups mapped to roles, and FDE teams each run by their own
+team admin, with every change audited. See [docs/ACCESS.md](docs/ACCESS.md).
+
 ## Pipeline as code (`.oprelease.yml`)
 
 Developers describe a release in one file in their repository: trigger,

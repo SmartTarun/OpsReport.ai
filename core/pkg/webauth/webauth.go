@@ -1,7 +1,8 @@
-// Package webauth is the open-core login for the Oprelease server: "Sign in
-// with GitHub" (OAuth web flow), an allowlist of GitHub logins, and stateless
-// HMAC-signed session cookies. Role-based access, SSO/SAML and multi-tenancy
-// are enterprise modules and plug in behind Require.
+// Package webauth is the open-core login for the Ops-release.ai server:
+// single sign-on with any OpenID Connect provider (oidc.go), "Sign in with
+// GitHub" (OAuth web flow, also used by the local demo login), an allowlist,
+// and stateless HMAC-signed session cookies. Roles are package rbac; SAML and
+// isolation between organisations are enterprise modules.
 package webauth
 
 import (
@@ -28,9 +29,12 @@ const (
 
 // Identity is the signed-in user carried in the session.
 type Identity struct {
-	Login   string `json:"login"`
-	ID      int64  `json:"id"`
-	Expires int64  `json:"exp"` // unix seconds
+	Login   string   `json:"login"`
+	ID      int64    `json:"id,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Via     string   `json:"via,omitempty"`    // github | oidc | token
+	Groups  []string `json:"groups,omitempty"` // from the identity provider (OIDC)
+	Expires int64    `json:"exp"`              // unix seconds
 }
 
 // Authenticator wires GitHub OAuth to sessions.
@@ -46,6 +50,13 @@ type Authenticator struct {
 	// <token>" (the command-line tool) and returns its owner; nil = cookies
 	// only. The owner must still be an allowed login.
 	Bearer func(token string) (login string, ok bool)
+	// OIDC, when set, is single sign-on with the customer's identity
+	// provider. GitHub sign-in stays available when OAuth is configured.
+	OIDC *OIDC
+	// Known, when set, also lets in a login the server knows (for example one
+	// with a role assigned on the Admin page) without listing it in
+	// AllowedLogins; used for command-line tokens of single sign-on users.
+	Known func(login string) bool
 }
 
 var ErrNoSession = errors.New("webauth: no valid session")
@@ -55,6 +66,14 @@ func (a *Authenticator) now() time.Time {
 		return a.Now()
 	}
 	return time.Now()
+}
+
+// allowedID reports whether a session's identity may use the console.
+func (a *Authenticator) allowedID(id Identity) bool {
+	if a.allowed(id.Login) {
+		return true
+	}
+	return id.Via == "oidc" && a.OIDC != nil && (a.OIDC.permits(id.Groups) || (a.Known != nil && a.Known(id.Login)))
 }
 
 func (a *Authenticator) allowed(login string) bool {
@@ -107,7 +126,7 @@ func (a *Authenticator) Parse(v string) (Identity, error) {
 		return Identity{}, ErrNoSession
 	}
 	// Re-check the allowlist so removing a login revokes live sessions.
-	if !a.allowed(id.Login) {
+	if !a.allowedID(id) {
 		return Identity{}, ErrNoSession
 	}
 	return id, nil
@@ -121,10 +140,10 @@ func (a *Authenticator) FromRequest(r *http.Request) (Identity, error) {
 			return Identity{}, ErrNoSession
 		}
 		login, ok := a.Bearer(strings.TrimSpace(tok))
-		if !ok || !a.allowed(login) {
+		if !ok || !(a.allowed(login) || (a.OIDC != nil && a.Known != nil && a.Known(login))) {
 			return Identity{}, ErrNoSession
 		}
-		return Identity{Login: login, Expires: a.now().Add(time.Minute).Unix()}, nil
+		return Identity{Login: login, Via: "token", Expires: a.now().Add(time.Minute).Unix()}, nil
 	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil {
@@ -158,8 +177,20 @@ func (a *Authenticator) cookie(name, value string, maxAge int) *http.Cookie {
 		Secure: a.SecureCookies, SameSite: http.SameSiteLaxMode}
 }
 
-// Login starts the OAuth flow (GET /auth/login).
+// Login starts sign-in (GET /auth/login): single sign-on when it is set up,
+// GitHub otherwise. ?with=github picks GitHub (or the local demo login).
 func (a *Authenticator) Login(w http.ResponseWriter, r *http.Request) {
+	if a.OIDC != nil && r.URL.Query().Get("with") != "github" {
+		a.OIDCLogin(w, r)
+		return
+	}
+	a.githubLogin(w, r)
+}
+
+// GitHubEnabled reports whether "Sign in with GitHub" is set up.
+func (a *Authenticator) GitHubEnabled() bool { return a.OAuth.ClientID != "" }
+
+func (a *Authenticator) githubLogin(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		http.Error(w, "entropy", http.StatusInternalServerError)
@@ -193,7 +224,11 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		signInFailed(w, http.StatusForbidden, "The account "+u.Login+" does not have access to this console. Ask the person who runs it to add you, or sign in with another account.")
 		return
 	}
-	v, err := a.Issue(Identity{Login: u.Login, ID: u.ID})
+	a.startSession(w, r, Identity{Login: u.Login, ID: u.ID, Via: "github"})
+}
+
+func (a *Authenticator) startSession(w http.ResponseWriter, r *http.Request, id Identity) {
+	v, err := a.Issue(id)
 	if err != nil {
 		signInFailed(w, http.StatusInternalServerError, "The console could not start your session. Please try again.")
 		return
@@ -215,7 +250,7 @@ func (a *Authenticator) Logout(w http.ResponseWriter, r *http.Request) {
 // Me returns the signed-in identity (GET /api/me, behind Require).
 func (a *Authenticator) Me(w http.ResponseWriter, r *http.Request) {
 	id, _ := IdentityFrom(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"login": id.Login, "id": id.ID})
+	writeJSON(w, http.StatusOK, map[string]any{"login": id.Login, "id": id.ID, "name": id.Name, "via": id.Via, "groups": id.Groups})
 }
 
 // signInFailed shows a person why sign-in did not work, as a page with a

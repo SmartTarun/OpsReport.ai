@@ -6,6 +6,7 @@
 //	GET  /runs             probes and pipeline runs        (session)
 //	GET  /auth/login       start "Sign in with GitHub"
 //	GET  /auth/callback    OAuth callback
+//	GET  /auth/oidc/login  single sign-on (OpenID Connect); /auth/oidc/callback
 //	POST /auth/logout
 //	POST /webhooks/github  push -> release run (HMAC-verified, delivery-deduplicated)
 //	GET  /api/me           signed-in user                  (session)
@@ -80,9 +81,12 @@ type Options struct {
 	// account. Device is nil when no GitHub app is set up; people can still
 	// paste a fine-grained token. GitHubAPI defaults to https://api.github.com.
 	GitHubDevice *ghlogin.Device
-	GitHubAPI    string
-	Agent        *codeagent.Engine // coding agent in the repository editor (nil = off)
-	Proposals    *codeagent.Store  // agent changes waiting for a signed sign-off
+	// SSOName is the single sign-on provider shown on the sign-in button
+	// ("Microsoft", "Okta", "Keycloak"); "" says "your company account".
+	SSOName   string
+	GitHubAPI string
+	Agent     *codeagent.Engine // coding agent in the repository editor (nil = off)
+	Proposals *codeagent.Store  // agent changes waiting for a signed sign-off
 
 	Roles Roles // customer and admin accounts; everyone else is on the delivery team
 }
@@ -95,6 +99,8 @@ func Handler(o Options) http.Handler {
 	a := o.Auth
 	mux.HandleFunc("GET /auth/login", a.Login)
 	mux.HandleFunc("GET /auth/callback", a.Callback)
+	mux.HandleFunc("GET /auth/oidc/login", a.OIDCLogin)
+	mux.HandleFunc("GET /auth/oidc/callback", a.OIDCCallback)
 	mux.HandleFunc("POST /auth/logout", a.Logout)
 	mux.HandleFunc("POST /webhooks/github", o.webhook)
 	mux.Handle("GET /api/me", a.Require(http.HandlerFunc(a.Me)))
@@ -122,6 +128,7 @@ func Handler(o Options) http.Handler {
 	o.registerDashboard(mux)
 	o.registerAISettings(mux)
 	o.registerCopilot(mux)
+	o.registerRBAC(mux)
 	o.registerAgent(mux)
 	mux.HandleFunc("GET /{$}", o.landing)
 	mux.HandleFunc("GET /runs", o.runsPage)
@@ -186,7 +193,7 @@ main{padding:22px clamp(20px,2.5vw,60px) 60px}h1{font-size:20px;margin:0 0 12px}
 table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1px solid #e3e7ec;text-align:left;vertical-align:top}th{color:#5f6b7a;font-size:12px}
 .succeeded{color:#137333}.blocked,.rolled_back{color:#a05a00}.failed,.rollback_failed{color:#c5221f}code{font-size:12px}</style></head><body>
 <header><b>Ops-release<span>.ai</span></b>{{if .Login}}<a href="/console/">Back to the console</a><span class="who">{{.Login}}</span>{{end}}</header><main>
-{{if not .Login}}<div class="card signin"><h1>Sign in to Ops-release.ai</h1><p>Take a customer engagement from signed scope to an audited go-live.</p><a class="btn" href="/auth/login">Sign in with GitHub</a></div>{{else}}
+{{if not .Login}}<div class="card signin"><h1>Sign in to Ops-release.ai</h1><p>Take a customer engagement from signed scope to an audited go-live.</p>{{if .SSO}}<a class="btn" href="/auth/oidc/login">Sign in with {{.SSO}}</a>{{if .GitHub}}<p class="small"><a href="/auth/login?with=github">Or sign in with GitHub</a></p>{{end}}{{else}}<a class="btn" href="/auth/login">Sign in with GitHub</a>{{end}}</div>{{else}}
 <h1>Runs</h1><div class="card"><h2>Probes</h2><p>Live health: {{if .Healthy}}<b class="succeeded">healthy</b>{{else}}<b class="failed">not healthy</b>{{end}}</p>
 <table><tr><th>Probe</th><th>Type</th><th>OK</th><th>Detail</th></tr>
 {{range .Probes}}<tr><td>{{.Probe}}</td><td>{{.Type}}</td><td>{{.OK}}</td><td>{{.Detail}}</td></tr>{{end}}</table></div>
@@ -196,6 +203,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 10px;border-bottom:1
 
 type pageData struct {
 	Login   string
+	SSO     string // the single sign-on provider's name, when set up
+	GitHub  bool
 	Healthy bool
 	Probes  []monitor.Result
 	Runs    []pipeline.Run
@@ -214,7 +223,14 @@ func (o Options) landing(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console/", http.StatusFound)
 		return
 	}
-	renderPage(w, pageData{})
+	d := pageData{GitHub: o.Auth.GitHubEnabled()}
+	if o.Auth.OIDC != nil {
+		d.SSO = o.SSOName
+		if d.SSO == "" {
+			d.SSO = "your company account"
+		}
+	}
+	renderPage(w, d)
 }
 
 // runsPage lists probes and pipeline runs.
