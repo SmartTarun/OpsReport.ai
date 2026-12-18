@@ -120,7 +120,7 @@ var customerWrites = regexp.MustCompile(`^/api/(engagements/[^/]+/(requirements/
 
 // teamReads are delivery-team pages a customer account cannot open: code,
 // modules, runs, access tokens and server settings.
-var teamReads = regexp.MustCompile(`^/api/(repos|modules|runs|tokens|pipeline|ai/settings|ai/providers|rbac|fde/dashboard|releases|environments|overview|deployments|graph/(schema|objects|object|events|verify))(/|$)`)
+var teamReads = regexp.MustCompile(`^/api/(repos|modules|runs|tokens|pipeline|ai/settings|ai/providers|rbac|fde/dashboard|releases|environments|overview|deployments|graph/(schema|objects|object|events|verify)|connectors|connections)(/|$)`)
 
 // engagementPath picks the engagement id out of /api/engagements/{id}/...
 var engagementPath = regexp.MustCompile(`^/api/engagements/([^/]+)`)
