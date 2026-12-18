@@ -97,8 +97,9 @@ func TestLoginFlow_UserNotOnAllowlistIsForbidden(t *testing.T) {
 
 func TestCallback_RejectsForgedState(t *testing.T) {
 	srv, _ := app(t, fakeGitHub(t, "SmartTarun"))
-	if code, _ := get(t, client(), srv.URL+"/auth/callback?code=c-SmartTarun&state=forged"); code != 400 {
-		t.Fatalf("got %d", code)
+	code, body := get(t, client(), srv.URL+"/auth/callback?code=c-SmartTarun&state=forged")
+	if code != 400 || !strings.Contains(body, "Sign-in did not work") || !strings.Contains(body, `href="/auth/login"`) {
+		t.Fatalf("got %d %s", code, body)
 	}
 }
 

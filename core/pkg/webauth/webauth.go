@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -159,27 +160,27 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 	sc, err := r.Cookie(stateCookie)
 	got := r.URL.Query().Get("state")
 	if err != nil || got == "" || subtle.ConstantTimeCompare([]byte(sc.Value), []byte(got)) != 1 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid oauth state"})
+		signInFailed(w, http.StatusBadRequest, "The sign-in took too long or was started in another tab. Please try again.")
 		return
 	}
 	http.SetCookie(w, a.cookie(stateCookie, "", -1))
 	tok, err := a.OAuth.Exchange(r.Context(), r.URL.Query().Get("code"), a.RedirectURL)
 	if err != nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "github sign-in failed"})
+		signInFailed(w, http.StatusUnauthorized, "GitHub did not confirm the sign-in. Please try again.")
 		return
 	}
 	u, err := a.OAuth.CurrentUser(r.Context(), tok)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "could not read github user"})
+		signInFailed(w, http.StatusBadGateway, "GitHub could not be reached to read your account. Please try again in a minute.")
 		return
 	}
 	if !a.allowed(u.Login) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "github user " + u.Login + " is not allowed"})
+		signInFailed(w, http.StatusForbidden, "The account "+u.Login+" does not have access to this console. Ask the person who runs it to add you, or sign in with another account.")
 		return
 	}
 	v, err := a.Issue(Identity{Login: u.Login, ID: u.ID})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		signInFailed(w, http.StatusInternalServerError, "The console could not start your session. Please try again.")
 		return
 	}
 	ttl := a.SessionTTL
@@ -201,6 +202,22 @@ func (a *Authenticator) Me(w http.ResponseWriter, r *http.Request) {
 	id, _ := IdentityFrom(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"login": id.Login, "id": id.ID})
 }
+
+// signInFailed shows a person why sign-in did not work, as a page with a
+// way back, not a JSON error.
+func signInFailed(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	_ = signInFailedPage.Execute(w, msg)
+}
+
+var signInFailedPage = template.Must(template.New("f").Parse(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign-in did not work · Ops-release.ai</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#0f1419;color:#e6e6e6;display:grid;place-items:center;min-height:100vh;margin:0}
+main{max-width:30rem;padding:2rem;background:#171d24;border-radius:12px}h1{font-size:1.3rem;margin:0 0 .5rem}a{color:#7cc4ff;margin-right:1rem}</style></head>
+<body><main><h1>Sign-in did not work</h1><p>{{.}}</p><p><a href="/auth/login">Try again</a><a href="/">Start page</a></p></main></body></html>
+`))
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
