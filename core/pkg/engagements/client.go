@@ -21,7 +21,9 @@ type Brand struct {
 	Accent  string `json:"accent,omitempty"`  // hex
 	Logo    string `json:"logo,omitempty"`    // "png" or "jpeg" when a logo is stored
 	// HideCredit drops the small "Prepared with Ops-release.ai" line.
-	HideCredit bool `json:"hideCredit,omitempty"`
+	HideCredit bool   `json:"hideCredit,omitempty"`
+	Font       string `json:"font,omitempty"`     // from the customer's template
+	Template   string `json:"template,omitempty"` // file name of the template the look came from
 }
 
 // MaxLogoBytes bounds an uploaded logo.
@@ -155,25 +157,74 @@ type DeckRecord struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
-// DeckKinds are the decks the server can build.
-var DeckKinds = map[string]string{"scope-review": "Scope review"}
+// SetTemplate takes the colours and typeface of the customer's own
+// PowerPoint template. Only its theme is read; the file is not kept.
+func (s *Service) SetTemplate(eid, name string, raw []byte, by string) (Engagement, error) {
+	look, err := deck.LookFromTemplate(raw)
+	if err != nil {
+		return Engagement{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.d.Engagements[eid]
+	if !ok {
+		return Engagement{}, ErrNotFound
+	}
+	b := Brand{}
+	if e.Brand != nil {
+		b = *e.Brand
+	}
+	if look.Primary != "" {
+		b.Primary = look.Primary
+	}
+	if look.Accent != "" {
+		b.Accent = look.Accent
+	}
+	b.Font, b.Template = look.Font, clip(name, 120)
+	e.Brand, e.UpdatedAt = &b, s.now().UTC()
+	if err := s.saveLocked(); err != nil {
+		return *e, err
+	}
+	sum := sha256.Sum256(raw)
+	s.record("engagement.template_set", by, eid, map[string]string{"template": b.Template, "digest": "sha256:" + hex.EncodeToString(sum[:])})
+	return *e, nil
+}
+
+// DeckOutline is the deck's slides with their drafted speaker notes, for
+// the FDE to edit before the deck is made.
+func (s *Service) DeckOutline(eid, kind string, in DeckInput, by string) ([]SlideOutline, error) {
+	e, ok := s.Get(eid)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	_, out, err := BuildDeck(kind, e, s.Requirements(eid), s.Deliverables(eid), s.Documents(eid), in, by, s.now())
+	return out, err
+}
 
 // MakeDeck builds a client deck from the engagement as it stands, keeps the
 // file on the engagement and records it in the audit trail, so a later
 // question about what the customer was shown has an answer.
-func (s *Service) MakeDeck(eid, kind, by string) (DeckRecord, error) {
+func (s *Service) MakeDeck(eid, kind, by string, in DeckInput) (DeckRecord, error) {
 	title, ok := DeckKinds[kind]
 	if !ok {
-		return DeckRecord{}, fmt.Errorf("%w: deck kind must be scope-review", ErrInvalid)
+		return DeckRecord{}, fmt.Errorf("%w: deck kind must be one of scope-review, golive-readiness, handover", ErrInvalid)
 	}
 	e, ok := s.Get(eid)
 	if !ok {
 		return DeckRecord{}, ErrNotFound
 	}
+	if kind == "handover" && in.Evidence == nil {
+		if ev, err := s.Evidence(eid); err == nil {
+			in.Evidence = &ev
+		}
+	}
 	reqs := s.Requirements(eid)
 	logo, ext, _ := s.Logo(eid)
 	now := s.now()
-	d := ScopeReviewDeck(e, reqs, by, now)
+	d, _, err := BuildDeck(kind, e, reqs, s.Deliverables(eid), s.Documents(eid), in, by, now)
+	if err != nil {
+		return DeckRecord{}, err
+	}
 	d.Image, d.ImageExt = logo, ext
 	raw, err := d.Write()
 	if err != nil {
@@ -182,7 +233,8 @@ func (s *Service) MakeDeck(eid, kind, by string) (DeckRecord, error) {
 	snap, _ := json.Marshal(struct {
 		E Engagement
 		R []Requirement
-	}{e, reqs})
+		D []DeliveryFact
+	}{e, reqs, in.Delivery})
 	sum, dsum := sha256.Sum256(raw), sha256.Sum256(snap)
 
 	s.mu.Lock()

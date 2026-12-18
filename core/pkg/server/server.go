@@ -92,17 +92,17 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("POST /auth/logout", a.Logout)
 	mux.HandleFunc("POST /webhooks/github", o.webhook)
 	mux.Handle("GET /api/me", a.Require(http.HandlerFunc(a.Me)))
-	mux.Handle("GET /api/runs", a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /api/runs", a.Require(o.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeRedacted(w, http.StatusOK, o.Engine.Store().List())
-	})))
-	mux.Handle("GET /api/runs/{id}", a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	}))))
+	mux.Handle("GET /api/runs/{id}", a.Require(o.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, ok := o.Engine.Store().Get(r.PathValue("id"))
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such run"})
 			return
 		}
 		writeRedacted(w, http.StatusOK, run)
-	})))
+	}))))
 	mux.Handle("GET /api/health", a.Require(http.HandlerFunc(o.health)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +215,10 @@ func (o Options) runsPage(w http.ResponseWriter, r *http.Request) {
 	id, err := o.Auth.FromRequest(r)
 	if err != nil {
 		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	if o.Roles.Customer(id.Login) { // runs are for the delivery team
+		http.Redirect(w, r, "/console/", http.StatusFound)
 		return
 	}
 	d := pageData{Login: id.Login, Runs: o.Engine.Store().List()}

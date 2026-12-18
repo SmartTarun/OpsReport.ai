@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/deck"
 )
 
 func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
@@ -47,10 +50,10 @@ func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
 		t.Fatalf("request with nothing delivered: %v", err)
 	}
 
-	if _, err := s.MakeDeck(e.ID, "board-pack", "maya"); !errors.Is(err, ErrInvalid) {
+	if _, err := s.MakeDeck(e.ID, "board-pack", "maya", DeckInput{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown deck kind: %v", err)
 	}
-	rec, err := s.MakeDeck(e.ID, "scope-review", "maya")
+	rec, err := s.MakeDeck(e.ID, "scope-review", "maya", DeckInput{Notes: []string{"", "My own note for slide two."}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +70,14 @@ func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
 	}
 	text := ""
 	for _, f := range z.File {
-		if strings.HasPrefix(f.Name, "ppt/slides/slide") || f.Name == "ppt/media/image1.png" {
+		if strings.HasPrefix(f.Name, "ppt/slides/slide") || strings.HasPrefix(f.Name, "ppt/notesSlides/notesSlide") || f.Name == "ppt/media/image1.png" {
 			rc, _ := f.Open()
 			b, _ := io.ReadAll(rc)
 			rc.Close()
 			text += f.Name + "\n" + string(b)
 		}
 	}
-	for _, want := range []string{"Scope review", "Acme Retail (sample)", "Waiting for your sign-off", "C8102E", "ppt/media/image1.png", "Prepared with Ops-release.ai"} {
+	for _, want := range []string{"My own note for slide two.", "Scope review", "Acme Retail (sample)", "Waiting for your sign-off", "C8102E", "ppt/media/image1.png", "Prepared with Ops-release.ai"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("deck is missing %q", want)
 		}
@@ -84,7 +87,26 @@ func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
 			t.Fatalf("deck leaks %q", leak)
 		}
 	}
-	if len(s.Decks(e.ID)) != 1 {
+	// The other two decks, with delivery facts and the evidence pack.
+	facts := []DeliveryFact{{Repo: "acme/store", Environment: "prod", Version: "abc1234", Status: "live", At: time.Now()}}
+	for _, kind := range []string{"golive-readiness", "handover"} {
+		out, err := s.DeckOutline(e.ID, kind, DeckInput{Delivery: facts}, "maya")
+		if err != nil || len(out) < 4 || out[1].Notes == "" {
+			t.Fatalf("%s outline %v %+v", kind, err, out)
+		}
+		if _, err := s.MakeDeck(e.ID, kind, "maya", DeckInput{Delivery: facts}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	// The customer's own template sets the colours and the font.
+	tpl, _ := (deck.Deck{Font: "Georgia", Slides: []deck.Slide{{}}}).Write()
+	if got, err := s.SetTemplate(e.ID, "acme.potx", tpl, "maya"); err != nil || got.Brand.Font != "Segoe UI" || got.Brand.Template != "acme.potx" {
+		t.Fatalf("template %+v %v", got.Brand, err)
+	}
+	if _, err := s.SetTemplate(e.ID, "x.pptx", []byte("nope"), "maya"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad template: %v", err)
+	}
+	if len(s.Decks(e.ID)) != 3 {
 		t.Fatal("deck not listed")
 	}
 	if err := s.VerifyAudit(); err != nil {
@@ -92,5 +114,18 @@ func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
 	}
 	if out := os.Getenv("DECK_OUT"); out != "" {
 		_ = os.WriteFile(out, raw, 0o644)
+	}
+}
+
+func TestIDs_CountPerKind(t *testing.T) {
+	s, _ := open(t)
+	e, _ := s.Create(Engagement{Name: "N", Customer: "C"}, "maya")
+	if _, err := s.AddDocument(e.ID, "a.md", "other", []byte("# a\n"), "maya"); err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := s.AddRequirement(e.ID, Requirement{Title: "one", Priority: "must"}, "maya")
+	r2, _ := s.AddRequirement(e.ID, Requirement{Title: "two", Priority: "must"}, "maya")
+	if r1.ID != "req-0001" || r2.ID != "req-0002" {
+		t.Fatalf("ids %s %s", r1.ID, r2.ID)
 	}
 }

@@ -35,12 +35,15 @@ type Deck struct {
 	// place with an Image element. PNG or JPEG.
 	Image    []byte
 	ImageExt string // "png" or "jpeg"
+	// Font is the typeface for all text ("" = Segoe UI).
+	Font string
 }
 
 // Slide is one page. Background is a hex colour ("" = white).
 type Slide struct {
 	Background string
 	Elements   []Element
+	Notes      string // speaker notes; paragraphs split on blank lines
 }
 
 // Element is something placed on a slide; exactly one of the fields set.
@@ -112,6 +115,10 @@ func (d Deck) Write() ([]byte, error) {
 	if d.Created.IsZero() {
 		d.Created = time.Now()
 	}
+	font := strings.TrimSpace(d.Font)
+	if font == "" {
+		font = "Segoe UI"
+	}
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	put := func(name, body string) error {
@@ -135,6 +142,9 @@ func (d Deck) Write() ([]byte, error) {
 		{"ppt/slideLayouts/slideLayout1.xml", slideLayout},
 		{"ppt/slideLayouts/_rels/slideLayout1.xml.rels", slideLayoutRels},
 		{"ppt/theme/theme1.xml", theme},
+		{"ppt/theme/theme2.xml", theme},
+		{"ppt/notesMasters/notesMaster1.xml", notesMaster},
+		{"ppt/notesMasters/_rels/notesMaster1.xml.rels", notesMasterRels},
 	}
 	for _, p := range parts {
 		if err := put(p.name, p.body); err != nil {
@@ -142,14 +152,20 @@ func (d Deck) Write() ([]byte, error) {
 		}
 	}
 	for i, s := range d.Slides {
-		body, usesImage, err := slideXML(s, d.Image != nil)
+		body, usesImage, err := slideXML(s, d.Image != nil, font)
 		if err != nil {
 			return nil, fmt.Errorf("deck: slide %d: %w", i+1, err)
 		}
 		if err := put(fmt.Sprintf("ppt/slides/slide%d.xml", i+1), body); err != nil {
 			return nil, err
 		}
-		if err := put(fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", i+1), slideRels(usesImage, d.ImageExt)); err != nil {
+		if err := put(fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", i+1), slideRels(i+1, usesImage, d.ImageExt)); err != nil {
+			return nil, err
+		}
+		if err := put(fmt.Sprintf("ppt/notesSlides/notesSlide%d.xml", i+1), notesSlide(s.Notes, font)); err != nil {
+			return nil, err
+		}
+		if err := put(fmt.Sprintf("ppt/notesSlides/_rels/notesSlide%d.xml.rels", i+1), notesSlideRels(i+1)); err != nil {
 			return nil, err
 		}
 	}
@@ -197,7 +213,7 @@ func colour(c, fallback string) string {
 	return fallback
 }
 
-func slideXML(s Slide, haveImage bool) (string, bool, error) {
+func slideXML(s Slide, haveImage bool, font string) (string, bool, error) {
 	var b strings.Builder
 	usesImage := false
 	b.WriteString(xmlHead + `<p:sld ` + ns + `><p:cSld>`)
@@ -224,11 +240,11 @@ func slideXML(s Slide, haveImage bool) (string, bool, error) {
 				b.WriteString(`<a:p><a:endParaRPr lang="en-US"/></a:p>`)
 			}
 			for _, p := range t.Paras {
-				b.WriteString(para(p))
+				b.WriteString(para(p, font))
 			}
 			b.WriteString(`</p:txBody></p:sp>`)
 		case el.Table != nil:
-			if err := table(&b, id, el.Table); err != nil {
+			if err := table(&b, id, el.Table, font); err != nil {
 				return "", false, err
 			}
 		case el.Image != nil:
@@ -248,7 +264,7 @@ func slideXML(s Slide, haveImage bool) (string, bool, error) {
 	return b.String(), usesImage, nil
 }
 
-func para(p Para) string {
+func para(p Para, font string) string {
 	size := p.Size
 	if size <= 0 {
 		size = 16
@@ -268,12 +284,12 @@ func para(p Para) string {
 	if p.Bold {
 		bold = 1
 	}
-	fmt.Fprintf(&b, `<a:r><a:rPr lang="en-US" sz="%d" b="%d" dirty="0"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="Segoe UI"/></a:rPr><a:t>%s</a:t></a:r></a:p>`,
-		int(size*100), bold, colour(p.Color, "1F2933"), esc(p.Text))
+	fmt.Fprintf(&b, `<a:r><a:rPr lang="en-US" sz="%d" b="%d" dirty="0"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r></a:p>`,
+		int(size*100), bold, colour(p.Color, "1F2933"), esc(font), esc(p.Text))
 	return b.String()
 }
 
-func table(b *strings.Builder, id int, t *Table) error {
+func table(b *strings.Builder, id int, t *Table, font string) error {
 	if len(t.Rows) == 0 || len(t.Widths) == 0 {
 		return errors.New("table needs rows and column widths")
 	}
@@ -313,8 +329,8 @@ func table(b *strings.Builder, id int, t *Table) error {
 			} else if stripe != "" && ri%2 == 0 {
 				fill = stripe
 			}
-			fmt.Fprintf(b, `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="%d" b="%d" dirty="0"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="Segoe UI"/></a:rPr><a:t>%s</a:t></a:r></a:p></a:txBody><a:tcPr marL="72000" marR="72000" marT="36000" marB="36000" anchor="ctr">`,
-				int(size*100), bold, ink, esc(cell))
+			fmt.Fprintf(b, `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="%d" b="%d" dirty="0"><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r></a:p></a:txBody><a:tcPr marL="72000" marR="72000" marT="36000" marB="36000" anchor="ctr">`,
+				int(size*100), bold, ink, esc(font), esc(cell))
 			for _, side := range []string{"L", "R", "T", "B"} {
 				fmt.Fprintf(b, line, side, side)
 			}
@@ -343,10 +359,13 @@ func contentTypes(n int) string {
 		`<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` +
 		`<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` +
 		`<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` +
+		`<Override PartName="/ppt/theme/theme2.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` +
+		`<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>` +
 		`<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>` +
 		`<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`)
 	for i := 1; i <= n; i++ {
 		fmt.Fprintf(&b, `<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, i)
+		fmt.Fprintf(&b, `<Override PartName="/ppt/notesSlides/notesSlide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`, i)
 	}
 	b.WriteString(`</Types>`)
 	return b.String()
@@ -371,7 +390,8 @@ func appProps(n int) string {
 
 func presentation(n int) string {
 	var b strings.Builder
-	b.WriteString(xmlHead + `<p:presentation ` + ns + ` saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>`)
+	b.WriteString(xmlHead + `<p:presentation ` + ns + ` saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`)
+	fmt.Fprintf(&b, `<p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst><p:sldIdLst>`, n+3)
 	for i := 1; i <= n; i++ {
 		fmt.Fprintf(&b, `<p:sldId id="%d" r:id="rId%d"/>`, 255+i, i+2)
 	}
@@ -387,13 +407,15 @@ func presentationRels(n int) string {
 	for i := 1; i <= n; i++ {
 		fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="%s/slide" Target="slides/slide%d.xml"/>`, i+2, relNS, i)
 	}
+	fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="%s/notesMaster" Target="notesMasters/notesMaster1.xml"/>`, n+3, relNS)
 	b.WriteString(`</Relationships>`)
 	return b.String()
 }
 
-func slideRels(image bool, ext string) string {
+func slideRels(n int, image bool, ext string) string {
 	s := xmlHead + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-		`<Relationship Id="rId1" Type="` + relNS + `/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`
+		`<Relationship Id="rId1" Type="` + relNS + `/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` +
+		fmt.Sprintf(`<Relationship Id="rId3" Type="%s/notesSlide" Target="../notesSlides/notesSlide%d.xml"/>`, relNS, n)
 	if image {
 		s += `<Relationship Id="rId2" Type="` + relNS + `/image" Target="../media/image1.` + ext + `"/>`
 	}
@@ -427,3 +449,44 @@ const theme = xmlHead + `<a:theme xmlns:a="http://schemas.openxmlformats.org/dra
 	`<a:lnStyleLst><a:ln w="6350">` + solid + `</a:ln><a:ln w="12700">` + solid + `</a:ln><a:ln w="19050">` + solid + `</a:ln></a:lnStyleLst>` +
 	`<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>` +
 	`<a:bgFillStyleLst>` + solid + solid + solid + `</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>`
+
+// Speaker notes. The notes page is portrait (7.5 x 10 in); the slide picture
+// sits on top and the notes below it.
+const (
+	notesImg  = `<a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm>`
+	notesBody = `<a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm>`
+)
+
+const notesTree = `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+	`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr>` + notesImg + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>` +
+	`<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr>` + notesBody + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:pPr lvl="0"/><a:r><a:rPr lang="en-US"/><a:t>Notes</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>`
+
+const notesMaster = xmlHead + `<p:notesMaster ` + ns + `><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>` + notesTree + `</p:cSld>` +
+	`<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+	`<p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>`
+
+const notesMasterRels = xmlHead + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+	`<Relationship Id="rId1" Type="` + relNS + `/theme" Target="../theme/theme2.xml"/></Relationships>`
+
+func notesSlide(text, font string) string {
+	var b strings.Builder
+	b.WriteString(xmlHead + `<p:notes ` + ns + `><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`)
+	b.WriteString(`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr>` + notesImg + `</p:spPr></p:sp>`)
+	b.WriteString(`<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>` + notesBody + `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
+	paras := strings.Split(strings.ReplaceAll(strings.TrimSpace(text), "\r\n", "\n"), "\n")
+	for _, p := range paras {
+		if strings.TrimSpace(p) == "" {
+			b.WriteString(`<a:p><a:endParaRPr lang="en-US"/></a:p>`)
+			continue
+		}
+		fmt.Fprintf(&b, `<a:p><a:r><a:rPr lang="en-US" sz="1200" dirty="0"><a:latin typeface="%s"/></a:rPr><a:t>%s</a:t></a:r></a:p>`, esc(font), esc(p))
+	}
+	b.WriteString(`</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`)
+	return b.String()
+}
+
+func notesSlideRels(n int) string {
+	return xmlHead + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+		`<Relationship Id="rId1" Type="` + relNS + `/notesMaster" Target="../notesMasters/notesMaster1.xml"/>` +
+		fmt.Sprintf(`<Relationship Id="rId2" Type="%s/slide" Target="../slides/slide%d.xml"/>`, relNS, n) + `</Relationships>`
+}

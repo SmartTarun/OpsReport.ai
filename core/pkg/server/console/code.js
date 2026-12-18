@@ -42,6 +42,18 @@ function workspace(full, ref) {
 
 const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"], ["pipelines", "Pipelines", "▶"]];
 
+// cleanWrites: what is committed. Files that did not use Windows line
+// endings keep Unix ones, and a new file does not start with a blank line.
+function cleanWrites(w) {
+  const out = {};
+  for (const [p, v] of w.edits) {
+    const orig = w.originals.get(p) || "";
+    let t = orig.includes("\r\n") ? v : v.replace(/\r\n/g, "\n");
+    if (!orig) t = t.replace(/^(\r?\n)+/, "");
+    out[p] = t;
+  }
+  return out;
+}
 async function viewCode(owner, name, query) {
   const q = new URLSearchParams(query || "");
   const view = q.get("view") || (q.get("commit") ? "commits" : "files");
@@ -114,6 +126,9 @@ async function filesView(body, repo, ref, info, q, link) {
       const text = w.edits.has(path) ? w.edits.get(path) : (await original(path));
       if (text == null) { toast("Binary file: not shown"); return; }
       model = monaco.editor.createModel(text, langOf(path), monaco.Uri.parse("repo:///" + path));
+      // Unix line endings unless the file already uses Windows ones (the
+      // editor would otherwise follow this PC's default).
+      if (!text.includes("\r\n")) model.setEOL(monaco.editor.EndOfLineSequence.LF);
       model.onDidChangeContent(() => {
         const v = model.getValue();
         if (v === w.originals.get(path) && w.files.includes(path)) w.edits.delete(path); else w.edits.set(path, v);
@@ -282,7 +297,7 @@ async function filesView(body, repo, ref, info, q, link) {
     const commit = async () => {
       if (!msg.value.trim()) return toast("Write a commit message");
       try {
-        const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: Object.fromEntries(w.edits), deletes: [...w.deleted] } });
+        const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: cleanWrites(w), deletes: [...w.deleted] } });
         toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`); w.dispose(); ws = null; route();
       } catch (e) { toast(e.message); }
     };
@@ -403,7 +418,7 @@ function commitPanel(body, repo, ref, w, done) {
   const list = h("div", { class: "chglist" }, ...changes.map(([p, k]) => h("div", { class: "chg", "data-p": p, onclick: () => show(p, k) }, h("span", { class: "flag " + k }, k), p)));
   const submit = async () => {
     if (!msg.value.trim()) return toast("Write a commit message");
-    const writes = Object.fromEntries(w.edits);
+    const writes = cleanWrites(w);
     try {
       const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes, deletes: [...w.deleted] } });
       toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`);

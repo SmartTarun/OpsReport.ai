@@ -329,3 +329,21 @@ func TestDecide_OnlyNamedApprovers(t *testing.T) {
 		t.Fatalf("bad approver accepted: %v", err)
 	}
 }
+
+// Releases count 1, 2, 3 on their own; deployments do not use up numbers.
+func TestIDs_CountPerKind(t *testing.T) {
+	s := open(t, t.TempDir(), Example())
+	r1, d1, _, err := s.CreateRelease(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in2 := in
+	in2.Commit = strings.Repeat("b", 40)
+	r2, _, _, err := s.CreateRelease(in2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.ID != "rel-000001" || r2.ID != "rel-000002" || d1.ID != "dep-000001" {
+		t.Fatalf("ids %s %s %s", r1.ID, r2.ID, d1.ID)
+	}
+}

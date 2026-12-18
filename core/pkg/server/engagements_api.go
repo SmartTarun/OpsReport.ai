@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/deck"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
@@ -276,14 +277,64 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, es.Decks(e.ID))
 		}
 	})
-	api("POST /api/engagements/{id}/decks", func(w http.ResponseWriter, r *http.Request) {
+	// The deck's slides with drafted speaker notes; with assistant set, the
+	// model rewrites the notes (facts stay as drafted).
+	api("POST /api/engagements/{id}/decks/outline", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Kind string `json:"kind"`
+			Kind      string `json:"kind"`
+			Assistant bool   `json:"assistant"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		d, err := es.MakeDeck(r.PathValue("id"), in.Kind, login(r))
+		e, ok := eng(w, r)
+		if !ok {
+			return
+		}
+		out, err := es.DeckOutline(e.ID, in.Kind, engagements.DeckInput{Delivery: o.deliveryFacts(e)}, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		byModel := false
+		if in.Assistant && o.Assistant != nil {
+			out, byModel = o.Assistant.DeckNotes(r.Context(), e, out)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"slides": out, "byModel": byModel})
+	})
+	api("PUT /api/engagements/{id}/brand/template", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name    string `json:"name"`
+			Content string `json:"contentBase64"`
+		}
+		if !decodeN(w, r, &in, deck.MaxTemplateBytes*4/3+(16<<10)) {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(in.Content)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errBody("contentBase64 is not valid base64"))
+			return
+		}
+		e, err := es.SetTemplate(r.PathValue("id"), in.Name, raw, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
+	})
+	api("POST /api/engagements/{id}/decks", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Kind  string   `json:"kind"`
+			Notes []string `json:"notes"`
+		}
+		if !decodeN(w, r, &in, 256<<10) {
+			return
+		}
+		e, ok := eng(w, r)
+		if !ok {
+			return
+		}
+		d, err := es.MakeDeck(e.ID, in.Kind, login(r), engagements.DeckInput{Notes: in.Notes, Delivery: o.deliveryFacts(e)})
 		if err != nil {
 			fail(w, err)
 			return
@@ -562,4 +613,41 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+// deliveryFacts is where each of the engagement's repositories stands in
+// each environment, in the customer's words.
+func (o Options) deliveryFacts(e engagements.Engagement) []engagements.DeliveryFact {
+	out := []engagements.DeliveryFact{}
+	if o.Lifecycle == nil {
+		return out
+	}
+	mine := map[string]bool{}
+	for _, r := range e.Repos {
+		mine[r] = true
+	}
+	words := map[lifecycle.Status]string{lifecycle.AwaitingApproval: "waiting for approval"}
+	for _, ro := range o.Lifecycle.Overview() {
+		repo := strings.TrimPrefix(ro.Repo, gitserver.SourcePrefix)
+		if !mine[repo] {
+			continue
+		}
+		for _, env := range ro.Envs {
+			d := env.Current
+			status := "live"
+			if env.Latest != nil && (d == nil || env.Latest.ID != d.ID) && env.Latest.Status == lifecycle.AwaitingApproval {
+				d, status = env.Latest, words[lifecycle.AwaitingApproval]
+			}
+			if d == nil {
+				out = append(out, engagements.DeliveryFact{Repo: repo, Environment: env.Environment, Status: "not deployed"})
+				continue
+			}
+			v := d.Commit
+			if len(v) > 7 {
+				v = v[:7]
+			}
+			out = append(out, engagements.DeliveryFact{Repo: repo, Environment: env.Environment, Version: v, Status: status, At: d.UpdatedAt})
+		}
+	}
+	return out
 }

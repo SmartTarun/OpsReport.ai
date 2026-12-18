@@ -105,3 +105,42 @@ func TestWrite_Sample(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNotesAndFont(t *testing.T) {
+	d := sample()
+	d.Font = "Arial"
+	d.Slides[0].Notes = "Open with the goal.\n\nThen <the> numbers."
+	raw, err := d.Write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, _ := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	got := map[string]string{}
+	for _, f := range z.File {
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		got[f.Name] = string(b)
+	}
+	if !strings.Contains(got["ppt/notesSlides/notesSlide1.xml"], "Then &lt;the&gt; numbers.") || got["ppt/notesMasters/notesMaster1.xml"] == "" {
+		t.Fatal("notes missing")
+	}
+	if !strings.Contains(got["ppt/slides/slide2.xml"], `typeface="Arial"`) || !strings.Contains(got["ppt/slides/_rels/slide2.xml.rels"], "notesSlide2.xml") {
+		t.Fatal("font or notes relationship missing")
+	}
+	if !strings.Contains(got["ppt/presentation.xml"], "notesMasterIdLst") {
+		t.Fatal("notes master not listed")
+	}
+}
+
+func TestLookFromTemplate(t *testing.T) {
+	// Our own output is a valid template.
+	raw, _ := sample().Write()
+	l, err := LookFromTemplate(raw)
+	if err != nil || l.Primary != "3B5BDB" || l.Accent != "2F9E44" || l.Font != "Segoe UI" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if _, err := LookFromTemplate([]byte("not a zip")); err == nil {
+		t.Fatal("garbage accepted")
+	}
+}

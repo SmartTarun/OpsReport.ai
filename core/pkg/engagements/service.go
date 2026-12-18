@@ -140,7 +140,8 @@ type data struct {
 	Requirements map[string][]*Requirement `json:"requirements"`
 	Deliverables map[string][]*Deliverable `json:"deliverables"`
 	Decks        map[string][]*DeckRecord  `json:"decks,omitempty"`
-	Seq          int64                     `json:"seq"`
+	Seq          int64                     `json:"seq"`            // before per-kind counters
+	Seqs         map[string]int64          `json:"seqs,omitempty"` // next number by kind (req, doc, ...)
 }
 
 // Service stores engagements under a directory.
@@ -208,9 +209,21 @@ func (s *Service) record(kind, actor, eng string, d map[string]string) {
 	_, _ = s.audit.Append(journal.Entry{Kind: journal.Kind(kind), Time: s.now().UTC(), Detail: d})
 }
 
+// nextLocked returns the next id of a kind: req-0001, req-0002, ... Each
+// kind counts on its own, so requirement numbers do not skip when a document
+// or message is added in between. A store written before per-kind counters
+// continues after its old shared counter, so no id is ever reused.
 func (s *Service) nextLocked(prefix string) string {
-	s.d.Seq++
-	return fmt.Sprintf("%s-%04d", prefix, s.d.Seq)
+	if s.d.Seqs == nil {
+		s.d.Seqs = map[string]int64{}
+	}
+	n, ok := s.d.Seqs[prefix]
+	if !ok {
+		n = s.d.Seq
+	}
+	n++
+	s.d.Seqs[prefix] = n
+	return fmt.Sprintf("%s-%04d", prefix, n)
 }
 
 func digest(b []byte) string {
