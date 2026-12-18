@@ -150,6 +150,12 @@ func TestPushCloneBrowse_AndPushEvents(t *testing.T) {
 	if err != nil || string(b) != "infra\n" {
 		t.Fatalf("%q %v", b, err)
 	}
+	if _, err := e.srv.Blob(ctx, "acme", "infra", "main", "missing.txt"); !errors.Is(err, ErrFileNotFound) {
+		t.Errorf("missing file: %v", err)
+	}
+	if _, err := e.srv.Blob(ctx, "acme", "infra", "nobranch", "README.md"); !errors.Is(err, ErrBadRef) {
+		t.Errorf("unknown ref: %v", err)
+	}
 	for _, bad := range []string{"../x", "/etc/passwd", "tf/../README.md", "--output=x"} {
 		if _, err := e.srv.Blob(ctx, "acme", "infra", "main", bad); err == nil {
 			t.Errorf("path %q accepted", bad)

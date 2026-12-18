@@ -323,6 +323,12 @@ async function viewSettings() {
   if (!features.aiSettings) return page("Settings", "The AI provider cannot be changed on this server.");
   const [kinds, cur] = await Promise.all([api("/api/ai/providers"), api("/api/ai/settings")]);
   const saved = cur.setting, cfg = saved ? saved.config : cur.default || { kind: kinds[0].kind };
+  if (!features.admin) {
+    const k = kinds.find((x) => x.kind === cfg.kind) || { label: cfg.kind };
+    return page("Settings", "AI provider: the model behind the engagement assistant and the coding agent.",
+      h("div", { class: "card" }, h("p", {}, "In use: ", h("b", {}, `${k.label || cfg.kind}${cfg.model ? " · " + cfg.model : ""}`), "."),
+        h("p", { class: "small mute" }, "Only an administrator can change the AI provider, because it applies to everyone on this server.")));
+  }
   const pick = h("select", { onchange: () => draw() }, ...kinds.map((k) => h("option", { value: k.kind, selected: k.kind === cfg.kind }, k.label)));
   const note = h("div", {}), fields = h("div", { class: "aiform" }), result = h("div", { class: "airesult", role: "status" });
   let inputs = {};

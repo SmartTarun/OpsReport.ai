@@ -42,7 +42,7 @@ func (o Options) registerAISettings(mux *http.ServeMux) {
 	if st == nil {
 		return
 	}
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, o.Auth.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, o.Auth.Require(o.guard(jsonOnly(h)))) }
 	current := func(w http.ResponseWriter) {
 		out := map[string]any{"setting": nil, "default": o.AIDefault}
 		if s, ok := st.Get(aiScope); ok {
@@ -166,14 +166,14 @@ func (o Options) registerAgent(mux *http.ServeMux) {
 	const base = "/api/repos/{owner}/{name}/agent/"
 	// api resolves the repository first, so every route is scoped to one.
 	api := func(method, route string, h func(http.ResponseWriter, *http.Request, gitserver.Repo)) {
-		mux.Handle(method+" "+base+route, o.Auth.Require(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
+		mux.Handle(method+" "+base+route, o.Auth.Require(o.guard(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
 			repo, err := rp.Get(r.Context(), r.PathValue("owner"), r.PathValue("name"))
 			if err != nil {
 				fail(w, err)
 				return
 			}
 			h(w, r, repo)
-		})))
+		}))))
 	}
 
 	api("GET", "status", func(w http.ResponseWriter, r *http.Request, _ gitserver.Repo) {

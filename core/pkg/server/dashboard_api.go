@@ -37,7 +37,7 @@ func (o Options) registerDashboard(mux *http.ServeMux) {
 	if es == nil {
 		return
 	}
-	mux.Handle("GET /api/fde/dashboard", o.Auth.Require(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /api/fde/dashboard", o.Auth.Require(o.guard(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
 		var inbox []lifecycle.InboxItem
 		var live []lifecycle.RepoOverview
 		if o.Lifecycle != nil {
@@ -68,7 +68,7 @@ func (o Options) registerDashboard(mux *http.ServeMux) {
 			out = append(out, b)
 		}
 		writeJSON(w, http.StatusOK, out)
-	})))
+	}))))
 }
 
 // liveCosts returns the sealed cost estimate of each environment's current

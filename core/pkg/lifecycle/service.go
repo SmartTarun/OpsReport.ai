@@ -82,6 +82,7 @@ var (
 	ErrUnknownEnv    = errors.New("lifecycle: environment is not in the release's lifecycle")
 	ErrNotAwaiting   = errors.New("lifecycle: deployment is not awaiting approval")
 	ErrSelfApproval  = errors.New("lifecycle: you may not approve your own change")
+	ErrNotApprover   = errors.New("lifecycle: you are not an approver for this environment")
 	ErrConfigChanged = errors.New("lifecycle: configuration differs from the release's pinned configuration")
 	ErrBadTransition = errors.New("lifecycle: invalid state transition")
 )
@@ -371,6 +372,10 @@ func (s *Service) Decide(depID, approver string, decision approval.Decision, com
 		return Deployment{}, fmt.Errorf("%w (status %s)", ErrNotAwaiting, d.Status)
 	}
 	req := s.requirementLocked(d)
+	if e, _ := s.cfg.Environment(d.Environment); !e.MayApprove(approver) {
+		s.mu.Unlock()
+		return Deployment{}, fmt.Errorf("%w: %s accepts approvals from %s", ErrNotApprover, d.Environment, strings.Join(e.Approvers, ", "))
+	}
 	if slices.Contains(req.Forbidden, approver) {
 		s.mu.Unlock()
 		return Deployment{}, ErrSelfApproval
@@ -602,6 +607,10 @@ func (s *Service) Inbox(user string) []InboxItem {
 			it.CanDecide, it.Why = false, "you pushed or requested this change"
 		case slices.Contains(d.Approvers, user):
 			it.CanDecide, it.Why = false, "you already approved"
+		default:
+			if e, _ := s.cfg.Environment(d.Environment); !e.MayApprove(user) {
+				it.CanDecide, it.Why = false, "only "+strings.Join(e.Approvers, ", ")+" can approve "+d.Environment
+			}
 		}
 		out = append(out, it)
 	}

@@ -45,7 +45,7 @@ func PushToPipeline(eng *pipeline.Engine, repos *gitserver.Server) func(gitserve
 // and audit APIs and the console UI.
 func (o Options) registerConsole(mux *http.ServeMux) {
 	a := o.Auth
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 
 	sub, _ := fs.Sub(consoleFS, "console")
 	static := http.FileServer(http.FS(sub))
@@ -57,7 +57,8 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 	})))
 
 	api("GET /api/features", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
+		who := login(r)
+		writeJSON(w, http.StatusOK, map[string]bool{"customer": o.Roles.Customer(who), "admin": o.Roles.Admin(who), "lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
 			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil,
 			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil})
 	})
@@ -372,7 +373,7 @@ func lifecycleCode(err error) int {
 	switch {
 	case errors.Is(err, lifecycle.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, lifecycle.ErrSelfApproval):
+	case errors.Is(err, lifecycle.ErrSelfApproval), errors.Is(err, lifecycle.ErrNotApprover):
 		return http.StatusForbidden
 	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition):
 		return http.StatusConflict
@@ -384,7 +385,7 @@ func lifecycleCode(err error) int {
 
 func gitCode(err error) int {
 	switch {
-	case errors.Is(err, gitserver.ErrNotFound):
+	case errors.Is(err, gitserver.ErrNotFound), errors.Is(err, gitserver.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef), errors.Is(err, gitserver.ErrEmptyCommit):
 		return http.StatusBadRequest

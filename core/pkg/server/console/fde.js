@@ -171,6 +171,8 @@ async function tabDocuments(body, e) {
 
 async function tabRequirements(body, e) {
   const reqs = await api(`/api/engagements/${e.id}/requirements`);
+  // Four-eyes: the delivery team does not sign off its own requirements.
+  const canSign = !(e.team || []).includes(me);
   const f = { title: h("input", { placeholder: "e.g. Card payments stay available during the cut-over", required: true }), detail: h("textarea", { rows: 2, placeholder: "Business context" }),
     priority: h("select", {}, ...["must", "should", "could"].map((p) => h("option", { value: p }, p))), acc: h("textarea", { rows: 2, placeholder: "Acceptance criteria, one per line" }) };
   const signoff = async (r, decision) => {
@@ -179,17 +181,19 @@ async function tabRequirements(body, e) {
     catch (err) { toast(err.message); }
   };
   const rows = reqs.map((r) => {
-    const st = h("select", { disabled: r.status === "signed-off", onchange: async () => {
+    const st = h("select", { disabled: r.status === "signed-off" || features.customer, onchange: async () => {
       try { await api(`/api/engagements/${e.id}/requirements/${r.id}`, { method: "PUT", body: { ...r, status: st.value } }); route(); } catch (err) { toast(err.message); }
     } }, ...[...REQ_STATUS, ...(r.status === "signed-off" ? ["signed-off"] : [])].map((s) => h("option", { value: s, selected: s === r.status }, s)));
     return h("tr", {}, h("td", { class: "mono small mute" }, r.id), h("td", {}, h("b", {}, r.title), r.detail ? h("div", { class: "small" }, r.detail) : null,
       (r.acceptance || []).length ? h("ul", { class: "acc" }, ...r.acceptance.map((a) => h("li", {}, a))) : null),
     h("td", {}, h("span", { class: "chip pri-" + r.priority }, r.priority)), h("td", {}, st),
-    h("td", {}, r.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${r.signOff.decision} by ${r.signOff.by}`, h("div", { class: "mute" }, when(r.signOff.at)))
-      : r.status === "delivered" ? h("div", { class: "row" }, h("button", { class: "primary", onclick: () => signoff(r, "approve") }, "Sign off"), h("button", { class: "danger", onclick: () => signoff(r, "reject") }, "Reject"))
-      : h("span", { class: "mute small" }, "after delivery")));
+    h("td", {}, r.signOff ? h("div", { class: "small" }, r.signOff.decision === "approve" ? h("span", { class: "lock" }, "✓") : h("span", { class: "lock no" }, "✗"),
+        ` ${r.signOff.decision === "approve" ? "Signed off" : "Rejected"} by ${r.signOff.by}`, r.signOff.comment ? h("div", {}, "“" + r.signOff.comment + "”") : null, h("div", { class: "mute" }, when(r.signOff.at)))
+      : r.status !== "delivered" ? h("span", { class: "mute small" }, "after delivery")
+      : canSign ? h("div", { class: "row" }, h("button", { class: "primary", onclick: () => signoff(r, "approve") }, "Sign off"), h("button", { class: "danger", onclick: () => signoff(r, "reject") }, "Reject"))
+      : h("span", { class: "mute small" }, "Waiting for the customer's sign-off")));
   });
-  body.append(h("form", { class: "card formgrid", onsubmit: async (ev) => {
+  body.append(features.customer ? "" : h("form", { class: "card formgrid", onsubmit: async (ev) => {
     ev.preventDefault();
     try { await api(`/api/engagements/${e.id}/requirements`, { method: "POST", body: { title: f.title.value, detail: f.detail.value, priority: f.priority.value,
       acceptance: f.acc.value.split("\n").map((x) => x.trim()).filter(Boolean) } }); route(); } catch (err) { toast(err.message); }
@@ -271,7 +275,8 @@ async function tabDeliverables(body, e) {
     d.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${d.signOff.decision === "approve" ? "Signed off" : "Rejected"} by ${d.signOff.by} · ${when(d.signOff.at)} · digest `, h("code", {}, short(d.digest, 12))) : null,
     d.appliedBranch ? h("div", { class: "small" }, "Committed to ", h("a", { href: `#/repos/${repo(d)}?ref=${encodeURIComponent(d.appliedBranch)}` }, `${repo(d)} · ${d.appliedBranch}`), " at ", h("code", {}, short(d.appliedCommit, 8))) : null,
     h("div", { class: "row", style: "margin-top:8px" },
-      d.status === "draft" ? [h("button", { class: "primary", disabled: !!(d.problems && d.problems.length), onclick: () => act(d, "signoff", "approve") }, "Sign off"),
+      d.status === "draft" && d.requestedBy === me ? h("span", { class: "small mute" }, "You asked for this draft, so someone else signs it off.") : null,
+      d.status === "draft" && d.requestedBy !== me ? [h("button", { class: "primary", disabled: !!(d.problems && d.problems.length), onclick: () => act(d, "signoff", "approve") }, "Sign off"),
         h("button", { class: "danger", onclick: () => act(d, "signoff", "reject") }, "Reject")] : null,
       d.status === "signed-off" ? h("button", { class: "primary", onclick: () => act(d, "apply") }, `Commit to ${repo(d)} for review`) : null)))
     : [h("div", { class: "card empty" }, "No deliverables yet. Draft one here, or ask the assistant to \"draft the pipeline\".")]));

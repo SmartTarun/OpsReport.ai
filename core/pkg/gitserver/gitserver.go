@@ -38,6 +38,8 @@ var (
 	ErrInvalidName = errors.New("gitserver: invalid repository name")
 	ErrNotFound    = errors.New("gitserver: repository not found")
 	ErrBadRef      = errors.New("gitserver: invalid ref or path")
+	// ErrFileNotFound: the ref exists but has no file at that path.
+	ErrFileNotFound = errors.New("gitserver: no such file on that branch or commit")
 )
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
@@ -359,6 +361,9 @@ func (s *Server) Blob(ctx context.Context, owner, name, ref, file string) ([]byt
 	}
 	sz, err := s.run(ctx, r.Path, "cat-file", "-s", ref+":"+file)
 	if err != nil {
+		if _, verr := s.run(ctx, r.Path, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); verr == nil {
+			return nil, ErrFileNotFound
+		}
 		return nil, ErrBadRef
 	}
 	if n, _ := strconv.Atoi(strings.TrimSpace(string(sz))); n > MaxBlob {

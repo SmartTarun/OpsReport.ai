@@ -78,6 +78,9 @@ from `examples/localstack-app`. Steps:
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | OAuth login |
 | `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_FILE` | checkout + commit statuses (or `GITHUB_TOKEN`) |
 | `OPRELEASE_ALLOWED_LOGINS` | GitHub logins allowed to sign in (empty = nobody) |
+| `OPRELEASE_CUSTOMERS` | customer sponsor logins: they read their engagements, ask the assistant and give the customer's sign-off, and change nothing else |
+| `OPRELEASE_ADMINS` | logins that may change server-wide settings such as the AI provider (empty = anyone who is not a customer) |
+| `OPRELEASE_APPROVERS` | who may approve each environment, e.g. `qa=qa-lead,release-manager;prod=qa-lead,release-manager` (unset = anyone except the pusher and requester) |
 | `OPRELEASE_SESSION_KEY` | >= 32 chars; random per boot if unset |
 | `OPRELEASE_RELEASE_BRANCHES` | default: the repository's default branch |
 | `AWS_ENDPOINT_URL` | LocalStack endpoint; unset = real AWS |

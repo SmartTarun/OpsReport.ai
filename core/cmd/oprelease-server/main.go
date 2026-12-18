@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -207,6 +208,11 @@ func run() error {
 				return err
 			}
 		}
+		// OPRELEASE_APPROVERS names who may approve each environment,
+		// e.g. "qa=qa-lead,release-manager;prod=qa-lead,release-manager".
+		if err := applyApprovers(&cfg, env("OPRELEASE_APPROVERS", "")); err != nil {
+			return err
+		}
 		if lc, err = lifecycle.Open(filepath.Join(dataDir, "lifecycle"), cfg, signer, trust); err != nil {
 			return err
 		}
@@ -293,10 +299,16 @@ func run() error {
 	}
 	// FDE workspace: customer engagements, documents, business requirements
 	// and the engagement assistant.
+	// Roles: customer sponsors only read, ask and sign off; admins change
+	// server-wide settings. Everyone else allowed in is the delivery team.
+	opts.Roles = server.Roles{Customers: splitList(env("OPRELEASE_CUSTOMERS", "")), Admins: splitList(env("OPRELEASE_ADMINS", ""))}
 	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
 		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
 		if err != nil {
 			return err
+		}
+		if len(opts.Roles.Customers) > 0 {
+			es.CustomerSignOff = opts.Roles.Customer
 		}
 		opts.Engagements = es
 		opts.Assistant = &assistant.Assistant{Eng: es, LLM: model, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: schemaURL}
@@ -340,4 +352,22 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+// applyApprovers sets each named environment's approvers from a spec like
+// "qa=alice,bob;prod=alice,carol". Empty spec: no change.
+func applyApprovers(cfg *lifecycle.Config, spec string) error {
+	for _, part := range strings.Split(spec, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, list, ok := strings.Cut(part, "=")
+		i := slices.IndexFunc(cfg.Environments, func(e lifecycle.Environment) bool { return e.Name == strings.TrimSpace(name) })
+		if !ok || i < 0 {
+			return fmt.Errorf("OPRELEASE_APPROVERS: %q does not name an environment", part)
+		}
+		cfg.Environments[i].Approvers = splitList(list)
+	}
+	return cfg.Validate()
 }

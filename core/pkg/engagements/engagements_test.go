@@ -102,7 +102,7 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	s, _ := open(t)
 	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex"}, "tarun")
 	bad, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "pipeline", Content: "x", Problems: []string{"line 1: bad"}}, "tarun")
-	if _, err := s.SignOffDeliverable(e.ID, bad.ID, "tarun", "approve", ""); !errors.Is(err, ErrState) {
+	if _, err := s.SignOffDeliverable(e.ID, bad.ID, "reviewer", "approve", ""); !errors.Is(err, ErrState) {
 		t.Fatalf("invalid draft approved: %v", err)
 	}
 	d, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "pipeline", Title: "Pipeline", Content: "version: 1\n", GeneratedBy: "rules"}, "tarun")
@@ -111,10 +111,10 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	if _, err := s.Apply(e.ID, d.ID, "tarun", apply); !errors.Is(err, ErrState) || called != 0 {
 		t.Fatalf("applied without sign-off: %v", err)
 	}
-	if _, err := s.SignOffDeliverable(e.ID, d.ID, "tarun", "maybe", ""); !errors.Is(err, ErrInvalid) {
+	if _, err := s.SignOffDeliverable(e.ID, d.ID, "reviewer", "maybe", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad decision: %v", err)
 	}
-	d, err := s.SignOffDeliverable(e.ID, d.ID, "tarun", "approve", "ok")
+	d, err := s.SignOffDeliverable(e.ID, d.ID, "reviewer", "approve", "ok")
 	if err != nil || d.Status != "signed-off" {
 		t.Fatalf("%+v %v", d, err)
 	}
@@ -134,6 +134,54 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	}
 	if _, err := s.Apply(e.ID, d.ID, "tarun", apply); !errors.Is(err, ErrState) || called != 1 {
 		t.Fatal("applied twice")
+	}
+}
+
+// Four-eyes: the delivery team cannot sign off its own requirements, and
+// nobody signs off a deliverable they asked the assistant to draft.
+func TestSelfSignOffRefused(t *testing.T) {
+	s, _ := open(t)
+	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex", Team: []string{"maya"}}, "tarun")
+	r, _ := s.AddRequirement(e.ID, Requirement{Title: "Nightly report", Priority: "must"}, "maya")
+	r.Status = "delivered"
+	r, _ = s.UpdateRequirement(e.ID, r.ID, r, "maya")
+	for _, who := range []string{"maya", "tarun"} { // author, and creator of the engagement (team)
+		if _, err := s.SignOffRequirement(e.ID, r.ID, who, "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+			t.Fatalf("%s signed off the team's own requirement: %v", who, err)
+		}
+	}
+	// A customer outside the team may reject, and sign off after redelivery.
+	r, err := s.SignOffRequirement(e.ID, r.ID, "cfo", "reject", "not yet")
+	if err != nil || r.Status != "in-progress" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r.Status = "delivered"
+	r, _ = s.UpdateRequirement(e.ID, r.ID, r, "maya")
+	if r.SignOff != nil {
+		t.Fatalf("redelivery kept the old rejection: %+v", r.SignOff)
+	}
+	if r, err := s.SignOffRequirement(e.ID, r.ID, "cfo", "approve", ""); err != nil || r.Status != "signed-off" {
+		t.Fatalf("%+v %v", r, err)
+	}
+
+	// When customer sign-off is restricted, only listed customers may sign.
+	s.CustomerSignOff = func(login string) bool { return login == "acme-sponsor" }
+	r2, _ := s.AddRequirement(e.ID, Requirement{Title: "Audit export", Priority: "should"}, "maya")
+	r2.Status = "delivered"
+	r2, _ = s.UpdateRequirement(e.ID, r2.ID, r2, "maya")
+	if _, err := s.SignOffRequirement(e.ID, r2.ID, "qa-lead", "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+		t.Fatalf("non-customer signed the customer sign-off: %v", err)
+	}
+	if _, err := s.SignOffRequirement(e.ID, r2.ID, "acme-sponsor", "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	d, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "golive-plan", Title: "Plan", Content: "# plan\n"}, "maya")
+	if _, err := s.SignOffDeliverable(e.ID, d.ID, "maya", "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+		t.Fatalf("requester signed off own draft: %v", err)
+	}
+	if d, err := s.SignOffDeliverable(e.ID, d.ID, "qa-lead", "approve", ""); err != nil || d.Status != "signed-off" {
+		t.Fatalf("%+v %v", d, err)
 	}
 }
 
