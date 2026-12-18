@@ -32,6 +32,9 @@ var (
 	ErrNotFound = errors.New("engagements: not found")
 	ErrInvalid  = errors.New("engagements: invalid")
 	ErrState    = errors.New("engagements: not allowed in the current state")
+	// ErrSelfSignOff: four-eyes. The delivery team cannot sign off its own
+	// requirements, and nobody signs off a deliverable they asked for.
+	ErrSelfSignOff = errors.New("engagements: sign-off must come from someone else")
 )
 
 // Stages of an engagement, in business terms.
@@ -143,6 +146,11 @@ type Service struct {
 	signer dsse.Signer
 	keys   dsse.Keyring
 	now    func() time.Time
+
+	// CustomerSignOff, when set, says who may give the customer's sign-off
+	// on a business requirement (e.g. the customer sponsors). Nil: anyone
+	// outside the engagement team.
+	CustomerSignOff func(login string) bool
 }
 
 // Open loads (or creates) the store.
@@ -533,6 +541,12 @@ func (s *Service) UpdateRequirement(eid, id string, in Requirement, by string) (
 	if voided {
 		next.SignOff, next.Status = nil, "delivered"
 	}
+	// Delivering again after a rejection asks for a fresh decision; the
+	// rejection itself stays in the audit trail.
+	redelivered := !voided && r.SignOff != nil && r.SignOff.Decision == string(approval.Reject) && next.Status == "delivered" && r.Status != "delivered"
+	if redelivered {
+		next.SignOff = nil
+	}
 	next.UpdatedAt = s.now().UTC()
 	*r = next
 	if err := s.saveLocked(); err != nil {
@@ -541,6 +555,9 @@ func (s *Service) UpdateRequirement(eid, id string, in Requirement, by string) (
 	d := map[string]string{"requirement": id, "status": r.Status}
 	if voided {
 		d["signOff"] = "voided: wording changed"
+	}
+	if redelivered {
+		d["signOff"] = "cleared: delivered again after a rejection"
 	}
 	s.record("requirement.updated", by, eid, d)
 	return *r, nil
@@ -607,6 +624,12 @@ func (s *Service) SignOffRequirement(eid, id, by, decision, comment string) (Req
 	}
 	if r.Status != "delivered" && r.Status != "signed-off" {
 		return *r, fmt.Errorf("%w: only delivered requirements can be signed off (status is %s)", ErrState, r.Status)
+	}
+	if e := s.d.Engagements[eid]; by == r.CreatedBy || (e != nil && slices.Contains(e.Team, by)) {
+		return *r, fmt.Errorf("%w: %s is on the delivery team; the customer signs off requirements", ErrSelfSignOff, by)
+	}
+	if s.CustomerSignOff != nil && !s.CustomerSignOff(by) {
+		return *r, fmt.Errorf("%w: only the customer's sponsors can sign off requirements", ErrSelfSignOff)
 	}
 	so, err := s.sign("requirement", id, eid, reqDigest(*r), by, decision, comment)
 	if err != nil {
@@ -685,6 +708,9 @@ func (s *Service) SignOffDeliverable(eid, id, by, decision, comment string) (Del
 	}
 	if d.Status != "draft" {
 		return *d, fmt.Errorf("%w: deliverable is %s", ErrState, d.Status)
+	}
+	if by == d.RequestedBy {
+		return *d, fmt.Errorf("%w: %s asked for this draft; another person signs it off", ErrSelfSignOff, by)
 	}
 	if decision == "approve" && len(d.Problems) > 0 {
 		return *d, fmt.Errorf("%w: fix the %d validation problem(s) before sign-off", ErrState, len(d.Problems))

@@ -209,9 +209,14 @@ const routes = [
 ];
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
-  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => features.engagements || !["home", "dashboard", "engagements"].includes(k)).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
+  document.getElementById("nav").replaceChildren(...routes.filter(([k]) => (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k))).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
     k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
-    h("a", { href: "/runs" }, "Runs"));
+    features.customer ? "" : h("a", { href: "/runs" }, "Runs"));
+}
+// Customer accounts see their engagements and what waits for their sign-off.
+const CUSTOMER_PAGES = ["home", "engagements", "approvals", "audit"];
+async function signOut() {
+  try { await fetch("/auth/logout", { method: "POST" }); } finally { location.href = "/"; }
 }
 async function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -232,7 +237,7 @@ async function route() {
 }
 (async () => {
   try { me = (await api("/api/me")).login; features = await api("/api/features"); } catch (e) { return; }
-  document.getElementById("who").textContent = me;
+  document.getElementById("who").replaceChildren(me, " ", h("button", { class: "signout", type: "button", onclick: signOut }, "Sign out"));
   if (features.assistant && features.engagements) mountChat();
   window.addEventListener("hashchange", route);
   route();

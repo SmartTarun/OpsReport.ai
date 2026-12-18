@@ -26,6 +26,8 @@ func engCode(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, engagements.ErrState):
 		return http.StatusConflict
+	case errors.Is(err, engagements.ErrSelfSignOff):
+		return http.StatusForbidden
 	}
 	return gitCode(err)
 }
@@ -92,7 +94,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		return
 	}
 	a := o.Auth
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 	fail := func(w http.ResponseWriter, err error) { writeJSON(w, engCode(err), errBody(err.Error())) }
 	now := time.Now
 	eng := func(w http.ResponseWriter, r *http.Request) (engagements.Engagement, bool) {

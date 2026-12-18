@@ -18,7 +18,7 @@ func (o Options) registerGraph(mux *http.ServeMux) {
 		return
 	}
 	a := o.Auth
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 	ref := func(r *http.Request) graph.Ref {
 		return graph.Ref{Type: r.URL.Query().Get("type"), ID: r.URL.Query().Get("id")}
 	}

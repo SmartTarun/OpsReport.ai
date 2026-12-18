@@ -77,6 +77,8 @@ type Options struct {
 	AIDefault  *llm.Config       // the model used when nothing is saved (nil = none), for the form
 	Agent      *codeagent.Engine // coding agent in the repository editor (nil = off)
 	Proposals  *codeagent.Store  // agent changes waiting for a signed sign-off
+
+	Roles Roles // customer and admin accounts; everyone else is on the delivery team
 }
 
 const maxWebhookBody = 25 << 20 // GitHub caps payloads at 25 MB

@@ -297,3 +297,35 @@ func TestExampleFileIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An environment with named approvers accepts decisions only from them;
+// everyone else sees the deployment read-only in their inbox.
+func TestDecide_OnlyNamedApprovers(t *testing.T) {
+	cfg := Example()
+	cfg.Environments[1].Approvers = []string{"qa-lead", "release-manager"}
+	s := open(t, t.TempDir(), cfg)
+	r, dev, _, _ := s.CreateRelease(in)
+	succeed(t, s, dev, cfgA)
+	qa, _, _ := s.Promote(r.ID, "qa", "x")
+	if _, err := s.Decide(qa.ID, "acme-sponsor", approval.Approve, ""); !errors.Is(err, ErrNotApprover) {
+		t.Fatalf("outsider approved: %v", err)
+	}
+	for _, it := range s.Inbox("acme-sponsor") {
+		if it.Deployment.ID == qa.ID && (it.CanDecide || it.Why == "") {
+			t.Fatalf("outsider offered a decision: %+v", it)
+		}
+	}
+	for _, it := range s.Inbox("qa-lead") {
+		if it.Deployment.ID == qa.ID && !it.CanDecide {
+			t.Fatalf("named approver not offered a decision: %+v", it)
+		}
+	}
+	if qa, err := s.Decide(qa.ID, "qa-lead", approval.Approve, ""); err != nil || qa.Status != Queued {
+		t.Fatalf("%+v %v", qa, err)
+	}
+	bad := Example()
+	bad.Environments[2].Approvers = []string{"bad name"}
+	if err := bad.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("bad approver accepted: %v", err)
+	}
+}

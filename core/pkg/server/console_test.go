@@ -42,7 +42,10 @@ type console struct {
 	model *fakeModel
 }
 
-func setupConsole(t *testing.T) *console {
+func setupConsole(t *testing.T) *console { t.Helper(); return setupConsoleWith(t, nil) }
+
+// setupConsoleWith is setupConsole with a hook to adjust the Options.
+func setupConsoleWith(t *testing.T, adjust func(*Options)) *console {
 	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(nil)
 	s := dsse.NewEd25519Signer(priv)
@@ -83,9 +86,13 @@ func setupConsole(t *testing.T) *console {
 	}
 	model := &fakeModel{} // down until a test gives it replies
 	agent := &codeagent.Engine{LLM: &llm.Switch{Store: ai, Default: model}}
-	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
+	opts := Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
 		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as,
-		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props}))
+		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props}
+	if adjust != nil {
+		adjust(&opts)
+	}
+	srv := httptest.NewServer(Handler(opts))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
 	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es, ai: ai, model: model}
