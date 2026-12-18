@@ -67,7 +67,15 @@ type Request struct {
 	// It must be plan-aware compensation (e.g. apply the known-good bundle's
 	// plan through the Runner it is given), never a blind destroy.
 	Rollback func(ctx context.Context, l lease.Lease) error
+	// Observe, if set, sees every journal entry of this apply as it is
+	// written, plus KindLeaseAcquired (not journaled), so a UI can show the
+	// state lock live. It must not block.
+	Observe func(journal.Entry)
 }
+
+// KindLeaseAcquired is only sent to Request.Observe. Its Detail carries
+// "ttl", "acquiredAt" and "expiresAt".
+const KindLeaseAcquired journal.Kind = "lease.acquired"
 
 // IdempotencyKey identifies a logical apply.
 func (r Request) IdempotencyKey() string { return r.Workspace + "@" + r.PlanDigest }
@@ -140,6 +148,11 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 		return Result{}, err
 	}
 	res.LeaseToken = l.Token
+	if req.Observe != nil {
+		req.Observe(journal.Entry{Time: time.Now().UTC(), Kind: KindLeaseAcquired, IdempotencyKey: key, Workspace: req.Workspace,
+			Holder: x.c.Holder, LeaseToken: l.Token, Detail: map[string]string{"ttl": l.TTL.String(),
+				"expiresAt": l.ExpiresAt.UTC().Format(time.RFC3339Nano), "acquiredAt": l.AcquiredAt.UTC().Format(time.RFC3339Nano)}})
+	}
 	ka := x.c.Leases.KeepAlive(ctx, l, x.c.Heartbeat)
 
 	// Everything below must end with the lease released, whatever happens.
@@ -155,12 +168,12 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 			err = errors.Join(err, fmt.Errorf("tfapply: release lease: %w", rerr))
 			return
 		}
-		x.journal(journal.Entry{Kind: journal.KindLeaseReleased, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindLeaseReleased, IdempotencyKey: key, Workspace: req.Workspace,
 			Holder: x.c.Holder, LeaseToken: cur.Token})
 	}()
 
 	if l.Takeover {
-		x.journal(journal.Entry{Kind: journal.KindLeaseTakeover, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindLeaseTakeover, IdempotencyKey: key, Workspace: req.Workspace,
 			Holder: x.c.Holder, LeaseToken: l.Token, Detail: map[string]string{
 				"previousHolder": l.Previous.Holder, "previousToken": fmt.Sprint(l.Previous.Token),
 				"previousExpiresAt": l.Previous.ExpiresAt.Format(time.RFC3339Nano)}})
@@ -187,7 +200,7 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 		}
 	}
 
-	x.journal(journal.Entry{Kind: journal.KindApplyStarted, IdempotencyKey: key, Workspace: req.Workspace,
+	x.journal(req, journal.Entry{Kind: journal.KindApplyStarted, IdempotencyKey: key, Workspace: req.Workspace,
 		PlanDigest: req.PlanDigest, Holder: x.c.Holder, LeaseToken: l.Token})
 
 	run, runErr := x.c.Runner.Run(ka.Context(), req.Dir,
@@ -195,7 +208,7 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 	res.ExitCode = run.ExitCode
 
 	if runErr == nil && run.ExitCode == 0 && !run.Interrupted {
-		x.journal(journal.Entry{Kind: journal.KindApplySucceeded, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindApplySucceeded, IdempotencyKey: key, Workspace: req.Workspace,
 			PlanDigest: req.PlanDigest, Holder: x.c.Holder, LeaseToken: l.Token})
 		res.Status = StatusApplied
 		return res, nil
@@ -208,13 +221,13 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 	if interrupted {
 		res.Status = StatusInterrupted
 		err = errors.Join(ErrInterrupted, x.stopCause(ka), runErr)
-		x.journal(journal.Entry{Kind: journal.KindApplyInterrupted, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindApplyInterrupted, IdempotencyKey: key, Workspace: req.Workspace,
 			PlanDigest: req.PlanDigest, Holder: x.c.Holder, LeaseToken: l.Token,
 			Detail: map[string]string{"cause": fmt.Sprint(context.Cause(ka.Context()))}})
 	} else {
 		res.Status = StatusFailed
 		err = errors.Join(fmt.Errorf("%w (exit %d)", ErrApplyFailed, run.ExitCode), runErr)
-		x.journal(journal.Entry{Kind: journal.KindApplyFailed, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindApplyFailed, IdempotencyKey: key, Workspace: req.Workspace,
 			PlanDigest: req.PlanDigest, Holder: x.c.Holder, LeaseToken: l.Token,
 			Detail: map[string]string{"exitCode": fmt.Sprint(run.ExitCode), "stderrTail": tail(run.Stderr, 2048)}})
 	}
@@ -243,7 +256,7 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 func (x *Executor) rollback(ctx context.Context, ka *lease.KeepAlive, req Request) (st Status) {
 	key := req.IdempotencyKey()
 	cur := ka.Current()
-	x.journal(journal.Entry{Kind: journal.KindRollbackStarted, IdempotencyKey: key, Workspace: req.Workspace,
+	x.journal(req, journal.Entry{Kind: journal.KindRollbackStarted, IdempotencyKey: key, Workspace: req.Workspace,
 		Holder: x.c.Holder, LeaseToken: cur.Token})
 	var rerr error
 	func() {
@@ -255,13 +268,13 @@ func (x *Executor) rollback(ctx context.Context, ka *lease.KeepAlive, req Reques
 		rerr = req.Rollback(ctx, cur)
 	}()
 	if rerr != nil {
-		x.journal(journal.Entry{Kind: journal.KindRollbackFailed, IdempotencyKey: key, Workspace: req.Workspace,
+		x.journal(req, journal.Entry{Kind: journal.KindRollbackFailed, IdempotencyKey: key, Workspace: req.Workspace,
 			Holder: x.c.Holder, LeaseToken: cur.Token, Detail: map[string]string{"error": rerr.Error()}})
 		// Compensation may also have left a terraform lock.
 		_, _ = x.clearStaleLock(ctx, ka, req, "rollback cleanup")
 		return StatusRollbackFailed
 	}
-	x.journal(journal.Entry{Kind: journal.KindRollbackDone, IdempotencyKey: key, Workspace: req.Workspace,
+	x.journal(req, journal.Entry{Kind: journal.KindRollbackDone, IdempotencyKey: key, Workspace: req.Workspace,
 		Holder: x.c.Holder, LeaseToken: cur.Token})
 	return StatusRolledBack
 }
@@ -284,7 +297,7 @@ func (x *Executor) clearStaleLock(ctx context.Context, ka *lease.KeepAlive, req 
 	if err != nil || r.ExitCode != 0 {
 		return nil, errors.Join(fmt.Errorf("tfapply: force-unlock %s failed: %s", lock.ID, tail(r.Stderr, 512)), err)
 	}
-	x.journal(journal.Entry{Kind: journal.KindLockForceUnlock, IdempotencyKey: req.IdempotencyKey(),
+	x.journal(req, journal.Entry{Kind: journal.KindLockForceUnlock, IdempotencyKey: req.IdempotencyKey(),
 		Workspace: req.Workspace, Holder: x.c.Holder, LeaseToken: cur.Token, Detail: map[string]string{
 			"lockId": lock.ID, "lockWho": lock.Who, "lockOperation": lock.Operation, "reason": reason}})
 	return []string{lock.ID}, nil
@@ -354,7 +367,7 @@ func (x *Executor) alreadyApplied(req Request) (bool, error) {
 	}
 	_, ok, err := x.c.Journal.Last(req.IdempotencyKey(), journal.KindApplySucceeded)
 	if ok {
-		x.journal(journal.Entry{Kind: journal.KindApplySkipped, IdempotencyKey: req.IdempotencyKey(),
+		x.journal(req, journal.Entry{Kind: journal.KindApplySkipped, IdempotencyKey: req.IdempotencyKey(),
 			Workspace: req.Workspace, PlanDigest: req.PlanDigest, Holder: x.c.Holder})
 	}
 	return ok, err
@@ -367,7 +380,13 @@ func (x *Executor) stopCause(ka *lease.KeepAlive) error {
 	return ka.Context().Err()
 }
 
-func (x *Executor) journal(e journal.Entry) {
+func (x *Executor) journal(req Request, e journal.Entry) {
+	if req.Observe != nil {
+		if e.Time.IsZero() {
+			e.Time = time.Now().UTC()
+		}
+		req.Observe(e)
+	}
 	if x.c.Journal == nil {
 		return
 	}

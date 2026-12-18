@@ -48,6 +48,7 @@ var ErrInvalid = errors.New("pipelinefile: invalid")
 // File is .oprelease.yml.
 type File struct {
 	Version      int                    `yaml:"version" json:"version"`
+	Kind         string                 `yaml:"kind" json:"kind,omitempty"` // infra (default) | app
 	Name         string                 `yaml:"name" json:"name"`
 	Trigger      Trigger                `yaml:"trigger" json:"trigger"`
 	Variables    map[string]any         `yaml:"variables" json:"variables,omitempty"`
@@ -59,6 +60,64 @@ type File struct {
 	Cost         cost.Budget            `yaml:"cost" json:"cost"`
 	Monitoring   Monitoring             `yaml:"monitoring" json:"monitoring"`
 	Environments map[string]Environment `yaml:"environments" json:"environments,omitempty"`
+
+	// Application pipelines (kind: app) only.
+	Build   []Step  `yaml:"build" json:"build,omitempty"`
+	Package Package `yaml:"package" json:"package,omitempty"`
+	Deploy  *Deploy `yaml:"deploy" json:"deploy,omitempty"`
+}
+
+// The two pipeline kinds. An infrastructure pipeline releases Terraform
+// workspaces; an application pipeline builds, tests and deploys code.
+const (
+	KindInfra = "infra"
+	KindApp   = "app"
+)
+
+// KindName is the file's kind, with the default filled in.
+func (f File) KindName() string {
+	if f.Kind == "" {
+		return KindInfra
+	}
+	return f.Kind
+}
+
+// IsApp reports an application pipeline.
+func (f File) IsApp() bool { return f.Kind == KindApp }
+
+// Step is one build or test command of an application pipeline, run at the
+// repository root with no server credentials.
+type Step struct {
+	Name    string `yaml:"name" json:"name"`
+	Run     string `yaml:"run" json:"run"`
+	Timeout string `yaml:"timeout" json:"timeout,omitempty"` // default 10m
+}
+
+// TimeoutOr returns the step's timeout, or def when it has none.
+func (s Step) TimeoutOr(def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(s.Timeout); err == nil && d > 0 {
+		return d
+	}
+	return def
+}
+
+// Package names the build outputs that are fingerprinted, sealed in the
+// signed build attestation and deployed. Every environment deploys the same
+// package: it is built once.
+type Package struct {
+	Paths []string `yaml:"paths" json:"paths,omitempty"` // files or directories, relative to the repository
+}
+
+// Deploy is the command that deploys the package to one environment. It runs
+// under the environment's deploy lock, with the server's credentials.
+type Deploy struct {
+	Run     string `yaml:"run" json:"run"`
+	Timeout string `yaml:"timeout" json:"timeout,omitempty"` // default 10m
+}
+
+// TimeoutOr returns the deploy timeout, or def when it has none.
+func (d Deploy) TimeoutOr(def time.Duration) time.Duration {
+	return Step{Timeout: d.Timeout}.TimeoutOr(def)
 }
 
 // Trigger selects the pushes that start a release.
@@ -209,6 +268,8 @@ var (
 	imageRE = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 	// set by the server; a repository may not override them
 	reservedVars = map[string]bool{"environment": true, "aws_endpoint": true}
+	// set for application build and deploy commands
+	reservedAppVars = map[string]bool{"PATH": true, "HOME": true, "CI": true}
 )
 
 func safeRel(p string) bool {
@@ -228,6 +289,12 @@ func (f File) validate() []Problem {
 	if f.Name != "" && !identRE.MatchString(f.Name) {
 		add("name", "use lowercase letters, digits, - and _")
 	}
+	switch f.Kind {
+	case "", KindInfra, KindApp:
+	default:
+		add("kind", "must be infra (Terraform) or app (build, test and deploy code)")
+		return ps
+	}
 	for i, g := range append(append([]string{}, f.Trigger.Branches...), f.Trigger.Paths...) {
 		if _, err := globRE(g); err != nil || g == "" {
 			add(fmt.Sprintf("trigger[%d]", i), "invalid pattern %q", g)
@@ -238,7 +305,7 @@ func (f File) validate() []Problem {
 			switch {
 			case !varRE.MatchString(k):
 				add(p+"."+k, "not a valid Terraform variable name")
-			case reservedVars[k]:
+			case reservedVars[k] || (f.IsApp() && (reservedAppVars[k] || strings.HasPrefix(k, "OPRELEASE_"))):
 				add(p+"."+k, "is set by Ops-release.ai and cannot be overridden")
 			case v == nil:
 				add(p+"."+k, "has no value")
@@ -246,6 +313,17 @@ func (f File) validate() []Problem {
 		}
 	}
 	checkVars("variables", f.Variables)
+	if f.IsApp() {
+		return append(ps, f.validateApp()...)
+	}
+	for _, x := range []struct {
+		name string
+		set  bool
+	}{{"build", len(f.Build) > 0}, {"package", len(f.Package.Paths) > 0}, {"deploy", f.Deploy != nil}} {
+		if x.set {
+			add(x.name, "belongs to an application pipeline: add kind: app (this file is an infrastructure pipeline)")
+		}
+	}
 	seen := map[string]bool{}
 	for i, a := range f.Artifacts {
 		p := fmt.Sprintf("artifacts[%d]", i)
@@ -369,6 +447,83 @@ func (f File) validate() []Problem {
 	return ps
 }
 
+// validateApp checks an application pipeline (variables are checked by the
+// caller).
+func (f File) validateApp() []Problem {
+	var ps []Problem
+	add := func(p, m string, a ...any) { ps = append(ps, Problem{Path: p, Message: fmt.Sprintf(m, a...)}) }
+	timeout := func(p, v string) {
+		if v == "" {
+			return
+		}
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 || d > time.Hour {
+			add(p, "a duration up to 1h, e.g. 10m")
+		}
+	}
+	for _, x := range []struct {
+		name string
+		set  bool
+	}{{"workspaces", len(f.Workspaces) > 0}, {"checks", len(f.Checks) > 0}, {"modules", len(f.Modules) > 0},
+		{"artifacts", len(f.Artifacts) > 0}, {"policies", f.Policies.Dir != "" || len(f.Policies.Rules) > 0},
+		{"cost", f.Cost != (cost.Budget{})}} {
+		if x.set {
+			add(x.name, "belongs to an infrastructure pipeline: put it in the Terraform repository's file (kind: infra)")
+		}
+	}
+	if len(f.Build) == 0 {
+		add("build", "add at least one build or test step")
+	}
+	names := map[string]bool{}
+	for i, s := range f.Build {
+		p := fmt.Sprintf("build[%d]", i)
+		if s.Name == "" || names[s.Name] {
+			add(p+".name", "required and unique")
+		}
+		names[s.Name] = true
+		if strings.TrimSpace(s.Run) == "" {
+			add(p+".run", "the command to run, e.g. go test ./...")
+		}
+		timeout(p+".timeout", s.Timeout)
+	}
+	if len(f.Package.Paths) == 0 {
+		add("package.paths", "list the build outputs to deploy, e.g. [dist]")
+	}
+	for i, p := range f.Package.Paths {
+		if !safeRel(p) {
+			add(fmt.Sprintf("package.paths[%d]", i), "must be a relative path inside the repository")
+		}
+	}
+	if f.Deploy == nil || strings.TrimSpace(f.Deploy.Run) == "" {
+		add("deploy.run", "the command that deploys the package, e.g. ./deploy.sh")
+	} else {
+		timeout("deploy.timeout", f.Deploy.Timeout)
+	}
+	if _, err := f.health(nil); err != nil {
+		add("monitoring", "%s", strings.TrimPrefix(err.Error(), monitor.ErrInvalidHealthSpec.Error()+": "))
+	}
+	envs := make([]string, 0, len(f.Environments))
+	for n := range f.Environments {
+		envs = append(envs, n)
+	}
+	sort.Strings(envs)
+	for _, n := range envs {
+		e := f.Environments[n]
+		p := "environments." + n
+		if !identRE.MatchString(n) {
+			add(p, "environment names are lowercase")
+		}
+		if e.Cost != nil {
+			add(p+".cost", "cost budgets apply to infrastructure pipelines")
+		}
+		if len(e.Probes) > 0 {
+			if _, err := f.health(e.Probes); err != nil {
+				add(p+".probes", "%s", strings.TrimPrefix(err.Error(), monitor.ErrInvalidHealthSpec.Error()+": "))
+			}
+		}
+	}
+	return ps
+}
+
 // Order returns workspace names in dependency order (stable: file order
 // among independent workspaces).
 func (f File) Order() ([]string, error) {
@@ -470,6 +625,7 @@ type Resolved struct {
 	Order       []string                     // workspaces in apply order
 	Dirs        map[string]string            // workspace -> dir (relative)
 	Vars        map[string]map[string]string // workspace -> TF_VAR name -> value
+	App         map[string]string            // application pipelines: variable -> value
 	Budget      cost.Budget
 	Health      monitor.HealthSpec
 }
@@ -490,6 +646,14 @@ func (f File) For(env string) (Resolved, error) {
 	if r.Health, err = f.health(e.Probes); err != nil {
 		return r, err
 	}
+	if f.IsApp() {
+		r.App = map[string]string{}
+		for _, src := range []map[string]any{f.Variables, e.Variables} {
+			for k, v := range src {
+				r.App[k] = tfValue(v)
+			}
+		}
+	}
 	for _, w := range f.Workspaces {
 		vs := map[string]string{}
 		for _, src := range []map[string]any{f.Variables, e.Variables, w.Variables} {
@@ -507,6 +671,16 @@ func (r Resolved) Environ(ws string) []string {
 	var out []string
 	for k, v := range r.Vars[ws] {
 		out = append(out, "TF_VAR_"+k+"="+v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AppEnv returns an application pipeline's variables as NAME=value, sorted.
+func (r Resolved) AppEnv() []string {
+	out := make([]string, 0, len(r.App))
+	for k, v := range r.App {
+		out = append(out, k+"="+v)
 	}
 	sort.Strings(out)
 	return out
