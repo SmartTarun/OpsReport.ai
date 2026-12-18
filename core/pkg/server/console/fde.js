@@ -592,7 +592,9 @@ async function tabDeliverables(body, e) {
     try {
       if (what === "apply") { const r = await api(`/api/engagements/${e.id}/deliverables/${d.id}/apply`, { method: "POST", body: {} }); toast(`Committed to ${r.appliedBranch} for review`); }
       else if (what === "merge") {
-        if (!confirm(`Merge ${d.appliedBranch} into the main branch of ${repo(d)}? This starts a release.`)) return;
+        const open = (d.checks || []).filter((c) => /^(Not in the documents|Differs from the documents)/.test(c));
+        const warn = open.length ? `\n\nStill open in the draft:\n- ${open.join("\n- ")}\n\nThe release fails its checks until these are fixed.` : "";
+        if (!confirm(`Merge ${d.appliedBranch} into the main branch of ${repo(d)}? This starts a release.${warn}`)) return;
         await api(`/api/engagements/${e.id}/deliverables/${d.id}/merge`, { method: "POST", body: {} }); toast("Merged into main: the release has started");
       }
       else await api(`/api/engagements/${e.id}/deliverables/${d.id}/signoff`, { method: "POST", body: { decision, comment: decision === "reject" ? prompt("Why?") || "" : "" } });

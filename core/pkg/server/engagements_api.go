@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -356,7 +357,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		d, err := es.MakeDeck(e.ID, in.Kind, login(r), engagements.DeckInput{Notes: in.Notes, Delivery: o.deliveryFacts(e)})
+		d, err := es.MakeDeck(e.ID, in.Kind, login(r), engagements.DeckInput{Notes: in.Notes, Delivery: o.deliveryFacts(e), Author: o.Roles.Names[login(r)]})
 		if err != nil {
 			fail(w, err)
 			return
@@ -452,6 +453,19 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 
 	// Assistant.
 	as := o.Assistant
+	if as != nil && as.RepoHas == nil && o.Repos != nil {
+		as.RepoHas = func(ctx context.Context, full, dir, suffix string) bool {
+			owner, name, ok := strings.Cut(full, "/")
+			if !ok {
+				return false
+			}
+			repo, err := o.Repos.Get(ctx, owner, name)
+			if err != nil {
+				return false
+			}
+			return o.repoHas(ctx, owner, name, repo.DefaultBranch, dir, suffix)
+		}
+	}
 	api("GET /api/assistant/status", func(w http.ResponseWriter, r *http.Request) {
 		if as == nil {
 			writeJSON(w, http.StatusOK, assistant.Status{Mode: "off"})
@@ -594,7 +608,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			sha, err := rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: branch, Parent: parent, Author: login(r),
 				Message: fmt.Sprintf("%s\n\nDrafted by the Oprelease assistant (%s) for engagement %s and signed off by %s.\nContent digest: %s",
 					d.Title, d.GeneratedBy, e.ID, d.SignOff.By, d.Digest),
-				Writes: map[string]string{d.Path: d.Content}})
+				Writes: o.deliverableWrites(r.Context(), owner, name, repo.DefaultBranch, parent, d)})
 			return branch, sha, err
 		})
 		if err != nil {
@@ -643,7 +657,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			return rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: repo.DefaultBranch, Parent: parent, Author: login(r),
 				Message: fmt.Sprintf("Merge %s: %s\n\nReviewed on branch %s (commit %s), signed off by %s, merged by %s.\nContent digest: %s",
 					d.AppliedBranch, d.Title, d.AppliedBranch, d.AppliedCommit, d.SignOff.By, login(r), d.Digest),
-				Writes: map[string]string{d.Path: d.Content}})
+				Writes: o.deliverableWrites(r.Context(), owner, name, repo.DefaultBranch, parent, d)})
 		})
 		if err != nil {
 			fail(w, err)
@@ -750,4 +764,41 @@ func (o Options) deliveryFacts(e engagements.Engagement) []engagements.DeliveryF
 		}
 	}
 	return out
+}
+
+// repoHas reports whether a hosted repository's ref holds a file ending in
+// suffix directly in dir.
+func (o *Options) repoHas(ctx context.Context, owner, name, ref, dir, suffix string) bool {
+	if o.Repos == nil || ref == "" {
+		return false
+	}
+	es, err := o.Repos.Tree(ctx, owner, name, ref, dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		if e.Type == "blob" && strings.HasSuffix(e.Name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// deliverableWrites is the drafted file plus, for a pipeline, the starter
+// Terraform and policies it needs that the default branch does not have.
+func (o *Options) deliverableWrites(ctx context.Context, owner, name, branch, head string, d engagements.Deliverable) map[string]string {
+	w := map[string]string{d.Path: d.Content}
+	if d.Kind != "pipeline" || head == "" && branch == "" {
+		return w
+	}
+	st, err := assistant.StarterFiles(d.Content, func(dir, suffix string) bool {
+		return head != "" && o.repoHas(ctx, owner, name, branch, dir, suffix)
+	})
+	if err != nil {
+		return w
+	}
+	for p, c := range st {
+		w[p] = c
+	}
+	return w
 }

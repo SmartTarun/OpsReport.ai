@@ -380,10 +380,18 @@ func (a *Assistant) DraftPipeline(ctx context.Context, eid, repo, by string) (en
 			content, gen = y, a.LLM.Name()
 		}
 	}
+	checks := p.checks(content)
+	if st, err := StarterFiles(content, func(dir, suffix string) bool {
+		return a.RepoHas != nil && repo != "" && a.RepoHas(ctx, repo, dir, suffix)
+	}); err == nil {
+		if n := StarterNote(st); n != "" {
+			checks = append(checks, n)
+		}
+	}
 	return a.Eng.AddDeliverable(engagements.Deliverable{
 		EngagementID: eid, Kind: "pipeline", Title: "Pipeline for " + e.Name, Content: content,
 		Repo: repo, Path: ".oprelease.yml", Problems: validate(content, catalog), GeneratedBy: gen, Sources: p.sources(),
-		Checks: p.checks(content),
+		Checks: checks,
 	}, by)
 }
 
@@ -509,10 +517,10 @@ func (a *Assistant) DraftGoLivePlan(ctx context.Context, eid, by string) (engage
 	}
 	b.WriteString("\n## Cutover steps\n\n")
 	for i, env := range envs {
-		fmt.Fprintf(&b, "%d. Promote the signed release to **%s**; policy and cost gates re-checked, approvals signed in Oprelease, apply under an environment lock, health checks verified.\n", i+1, env)
+		fmt.Fprintf(&b, "%d. Release to **%s**: policy and cost gates re-checked, approvals signed, applied under an environment lock, health checks verified.\n", i+1, env)
 	}
-	fmt.Fprintf(&b, "%d. Customer acceptance against each requirement's criteria; sign-off recorded and signed in Oprelease.\n", len(envs)+1)
-	b.WriteString("\n## Rollback\n\nIf health checks fail after a release, Oprelease restores the last known-good release automatically and records it. A manual rollback is a promotion of that same signed release.\n")
+	fmt.Fprintf(&b, "%d. Customer acceptance against each requirement's criteria; sign-off recorded and signed in Ops-release.ai.\n", len(envs)+1)
+	b.WriteString("\n## Rollback\n\nIf health checks fail after a release, Ops-release.ai restores the last known-good release automatically and records it. A manual rollback is a promotion of that same signed release.\n")
 	b.WriteString("\n## Hypercare\n\nTwo weeks after go-live: daily health review, open issues triaged against the requirements, then hand-over and engagement close.\n")
 	b.WriteString("\n## Compliance evidence\n\nExport the engagement evidence pack (signed requirement sign-offs, approvals, policy attestations and the audit trail) from the Evidence tab.\n")
 	content, gen := b.String(), "rules"

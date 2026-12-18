@@ -224,7 +224,11 @@ func (s *Service) MakeDeck(eid, kind, by string, in DeckInput) (DeckRecord, erro
 	reqs := s.Requirements(eid)
 	logo, ext, _ := s.Logo(eid)
 	now := s.now()
-	d, _, err := BuildDeck(kind, e, reqs, s.Deliverables(eid), s.Documents(eid), in, by, now)
+	author := by
+	if in.Author != "" {
+		author = in.Author
+	}
+	d, _, err := BuildDeck(kind, e, reqs, s.Deliverables(eid), s.Documents(eid), in, author, now)
 	if err != nil {
 		return DeckRecord{}, err
 	}
