@@ -1,4 +1,4 @@
-// Package server is the Oprelease HTTP surface: GitHub login, the GitHub
+// Package server is the Ops-release.ai HTTP surface: GitHub login, the GitHub
 // webhook that turns pushes into releases, the run/health API used by the
 // release canvas, and Prometheus metrics.
 //

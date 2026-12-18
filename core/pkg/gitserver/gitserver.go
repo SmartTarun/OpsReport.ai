@@ -1,4 +1,4 @@
-// Package gitserver hosts Git repositories inside Oprelease, like Azure
+// Package gitserver hosts Git repositories inside Ops-release.ai, like Azure
 // Repos: bare repositories under one directory, served over Git's smart HTTP
 // protocol by git-http-backend (the same CGI program that powers most Git
 // servers), with a small read API for browsing branches, commits and files.
@@ -395,8 +395,8 @@ func (s *Server) Handler(auth Authorize, backend string) (http.Handler, error) {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := auth(r)
 		if !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Oprelease Git"`)
-			http.Error(w, "authentication required: use your Oprelease username and a personal access token", http.StatusUnauthorized)
+			w.Header().Set("WWW-Authenticate", `Basic realm="Ops-release.ai Git"`)
+			http.Error(w, "authentication required: use your Ops-release.ai username and a personal access token", http.StatusUnauthorized)
 			return
 		}
 		rest, _ := strings.CutPrefix(r.URL.Path, "/git/")

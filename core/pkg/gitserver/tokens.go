@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// TokenPrefix marks Oprelease personal access tokens (makes leaked tokens
+// TokenPrefix marks Ops-release.ai personal access tokens (makes leaked tokens
 // greppable by secret scanners).
 const TokenPrefix = "opr_"
 

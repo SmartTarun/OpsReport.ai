@@ -608,7 +608,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			}
 			branch := "assistant/" + d.ID
 			sha, err := rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: branch, Parent: parent, Author: login(r),
-				Message: fmt.Sprintf("%s\n\nDrafted by the Oprelease assistant (%s) for engagement %s and signed off by %s.\nContent digest: %s",
+				Message: fmt.Sprintf("%s\n\nDrafted by the Ops-release.ai assistant (%s) for engagement %s and signed off by %s.\nContent digest: %s",
 					d.Title, d.GeneratedBy, e.ID, d.SignOff.By, d.Digest),
 				Writes: o.deliverableWrites(r.Context(), owner, name, repo.DefaultBranch, parent, d)})
 			return branch, sha, err

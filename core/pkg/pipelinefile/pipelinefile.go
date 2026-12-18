@@ -239,7 +239,7 @@ func (f File) validate() []Problem {
 			case !varRE.MatchString(k):
 				add(p+"."+k, "not a valid Terraform variable name")
 			case reservedVars[k]:
-				add(p+"."+k, "is set by Oprelease and cannot be overridden")
+				add(p+"."+k, "is set by Ops-release.ai and cannot be overridden")
 			case v == nil:
 				add(p+"."+k, "has no value")
 			}
