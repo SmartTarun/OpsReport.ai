@@ -442,7 +442,7 @@ func gitCode(err error) int {
 // inbox is the approvals inbox of login. A customer account sees only the
 // deployments of repositories that deliver its engagements.
 func (o Options) inbox(who string) []lifecycle.InboxItem {
-	items := o.Lifecycle.Inbox(who)
+	items := o.roleInbox(who, o.Lifecycle.Inbox(who))
 	if !o.Roles.Customer(who) {
 		return items
 	}
@@ -454,6 +454,19 @@ func (o Options) inbox(who string) []lifecycle.InboxItem {
 		}
 	}
 	return out
+}
+
+// roleInbox marks approvals the person's role does not allow as not theirs
+// to decide, so the console shows no Approve button for them.
+func (o Options) roleInbox(who string, items []lifecycle.InboxItem) []lifecycle.InboxItem {
+	for i, it := range items {
+		d := it.Deployment
+		if it.CanDecide && !o.Roles.Can(who, rbac.Approve, rbac.Scope{Environment: d.Environment, Repo: strings.TrimPrefix(d.Repo, gitserver.SourcePrefix)}) {
+			items[i].CanDecide = false
+			items[i].Why = "your role (" + o.Roles.roleNames(who) + ") does not approve " + d.Environment
+		}
+	}
+	return items
 }
 
 // customerRepos are the repositories of the engagements a customer account

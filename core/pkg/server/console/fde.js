@@ -80,7 +80,7 @@ async function viewHome() {
       cust ? kpi(active.reduce((n, e) => n + e.decks, 0), "presentation|presentations") : kpi(drafts, "draft to review|drafts to review")),
     h("div", { class: "homegrid" },
       h("div", {}, h("div", { class: "row", style: "margin-bottom:8px" }, h("b", { class: "grow" }, "Engagements by go-live"), filter,
-        cust ? null : h("a", { class: "btn", href: "#/engagements?new=1" }, "+ New engagement")),
+        cust || (perms && !perms.createEngagement) ? null : h("a", { class: "btn", href: "#/engagements?new=1" }, "+ New engagement")),
         cards.length ? h("div", {}, firstSteps(active), h("div", { class: "ecards" }, cards)) : welcome()),
       h("div", {},
         h("div", { class: "card" }, h("b", {}, "Waiting on you"), todo.length ? h("div", { class: "todos" }, todo) : h("div", { class: "mute small", style: "margin-top:6px" }, "Nothing. Nice.")),
@@ -163,7 +163,7 @@ async function viewEngagements(query) {
     h("td", { style: "min-width:140px" }, h("div", { class: "small" }, `${e.signedOff}/${e.requirements} signed off`), progress(e.signedOff, e.requirements)),
     h("td", { class: "small" }, (e.repos || []).join(", ") || "–"), h("td", { class: "small mute" }, (e.team || []).map(personName).join(", "))));
   page("Engagements", "One workspace per customer engagement: documents, business requirements, deliverables, deployments and evidence.",
-    features.customer ? null : h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "primary", onclick: () => { form.style.display = ""; f.customer.focus(); } }, "+ New engagement")),
+    features.customer || (perms && !perms.createEngagement) ? null : h("div", { class: "row", style: "margin-bottom:12px" }, h("button", { class: "primary", onclick: () => { form.style.display = ""; f.customer.focus(); } }, "+ New engagement")),
     features.customer ? null : form, h("div", { class: "card" }, list.length ? h("table", {}, h("tr", {}, ...["Engagement", "Stage", "Go-live", "Requirements", "Repositories", "Team"].map((x) => h("th", {}, x))), ...rows)
       : h("div", { class: "empty" }, features.customer ? "No engagements are shared with you yet." : "No engagements yet.")));
 }
@@ -207,7 +207,26 @@ async function viewEngagement(id, tab) {
       } }, "Delete the sample")) : null,
     h("div", { class: "etabs" }, ...TABS.map(([k, label]) => h("a", { href: engHref(e.id, k), class: tab === k ? "on" : "" }, label))), body].filter(Boolean));
   const views = { overview: tabOverview, documents: tabDocuments, requirements: tabRequirements, assistant: tabAssistant, deliverables: tabDeliverables, map: tabMap, evidence: tabEvidence };
+  // People whose role only reads this engagement (viewers, approvers) see
+  // no edit controls; approvers can still ask the assistant.
+  const viewOnly = !features.customer && !canEngagement(e.id, "engagement.edit") && !(tab === "assistant" && canEngagement(e.id, "assistant.ask"));
+  if (viewOnly) {
+    stage.disabled = true;
+    readOnly("engro", "Your role does not allow changes to this engagement.");
+  }
   await (views[tab] || tabOverview)(body, e);
+  if (viewOnly) lockFields(body);
+}
+// lockFields makes a view-only page's fields read-only, and drops the
+// cards that exist only to add something.
+function lockFields(root) {
+  for (const card of root.querySelectorAll(".card")) {
+    const fields = [...card.querySelectorAll("input:not([type=checkbox]), textarea")];
+    const addOnly = fields.length && fields.every((f) => !f.value);
+    const actionOnly = !fields.length && card.querySelector("button") && !card.querySelector(".chip, ul, ol, pre, a[href]");
+    if ((addOnly || actionOnly) && !card.querySelector("table, .chatlog")) card.style.display = "none";
+  }
+  root.querySelectorAll("input, textarea, select").forEach((f) => { f.disabled = true; });
 }
 const strip = (e) => ({ name: e.name, customer: e.customer, summary: e.summary, stage: e.stage, goLive: e.goLive, repos: e.repos, environments: e.environments, team: e.team, sponsors: e.sponsors || [] });
 

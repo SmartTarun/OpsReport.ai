@@ -129,6 +129,7 @@ func Handler(o Options) http.Handler {
 	o.registerAISettings(mux)
 	o.registerCopilot(mux)
 	o.registerRBAC(mux)
+	o.registerPermissions(mux)
 	o.registerAgent(mux)
 	mux.HandleFunc("GET /{$}", o.landing)
 	mux.HandleFunc("GET /runs", o.runsPage)

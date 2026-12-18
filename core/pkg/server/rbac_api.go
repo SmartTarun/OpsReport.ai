@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 )
 
@@ -206,6 +208,69 @@ func (o Options) registerRBAC(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+// registerPermissions serves GET /api/permissions: what the signed-in person
+// may do, by environment and repository, and by engagement, so the console
+// shows only the buttons they can use. The server checks every action anyway.
+func (o Options) registerPermissions(mux *http.ServeMux) {
+	mux.Handle("GET /api/permissions", o.Auth.Require(o.guard(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
+		who := login(r)
+		repos := map[string]bool{}
+		var envs []string
+		if o.Lifecycle != nil {
+			for _, e := range o.Lifecycle.Config().Environments {
+				envs = append(envs, e.Name)
+			}
+			for _, rel := range o.Lifecycle.Releases() {
+				repos[strings.TrimPrefix(rel.Repo, gitserver.SourcePrefix)] = true
+			}
+		}
+		if o.Repos != nil {
+			if list, err := o.Repos.List(r.Context()); err == nil {
+				for _, rp := range list {
+					repos[rp.FullName] = true
+				}
+			}
+		}
+		release := map[string]map[string][]rbac.Action{} // repo -> env -> actions
+		code := map[string]bool{}
+		for rp := range repos {
+			release[rp] = map[string][]rbac.Action{}
+			for _, env := range envs {
+				acts := []rbac.Action{}
+				for _, a := range []rbac.Action{rbac.Promote, rbac.Approve, rbac.Rollback} {
+					if o.Roles.Can(who, a, rbac.Scope{Environment: env, Repo: rp}) {
+						acts = append(acts, a)
+					}
+				}
+				release[rp][env] = acts
+			}
+			code[rp] = !o.Roles.Customer(who) && o.Roles.Can(who, rbac.WriteCode, rbac.Scope{Repo: rp})
+		}
+		engs := map[string][]rbac.Action{}
+		if o.Engagements != nil {
+			for _, e := range o.Engagements.List() {
+				if !o.sees(who, e) {
+					continue
+				}
+				acts := []rbac.Action{}
+				for _, a := range []rbac.Action{rbac.EditEngagement, rbac.SignOff, rbac.AskAssistant} {
+					if o.Roles.Customer(who) {
+						if rbac.Customer.Grants(a) {
+							acts = append(acts, a)
+						}
+					} else if o.Roles.Can(who, a, rbac.Scope{Engagement: e.ID}) {
+						acts = append(acts, a)
+					}
+				}
+				engs[e.ID] = acts
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"release": release, "code": code, "engagements": engs,
+			"createEngagement": o.Roles.CanSomewhere(who, rbac.CreateEngagement), "createRepo": !o.Roles.Customer(who) && o.Roles.CanSomewhere(who, rbac.WriteCode),
+			"tokens": !o.Roles.Customer(who) && o.Roles.CanSomewhere(who, rbac.ManageTokens)})
+	}))))
 }
 
 func countAdmins(st *rbac.Store) int {
