@@ -31,7 +31,10 @@ func hidePaths(s string) string {
 // userMessage turns an internal error text into one for people: the
 // package prefix ("gitserver: ") goes, and so do server paths.
 func userMessage(msg string) string {
-	for _, p := range []string{"gitserver: ", "graph: ", "engagements: ", "lifecycle: ", "pipeline: ", "codeagent: ", "assistant: ", "approval: "} {
+	for _, p := range []string{"engagements: invalid: ", "pipelinefile: invalid: ", "codeagent: invalid request: "} {
+		msg = strings.ReplaceAll(msg, p, "")
+	}
+	for _, p := range []string{"gitserver: ", "graph: ", "engagements: ", "lifecycle: ", "pipeline: ", "codeagent: ", "assistant: ", "approval: ", "pipelinefile: "} {
 		msg = strings.ReplaceAll(msg, p, "")
 	}
 	msg = hidePaths(msg)
