@@ -53,7 +53,7 @@ async function viewEnvironments() {
   if (!ov.length) return page("Environments", "What is live where. Push to a release branch to create the first release.", lifecycles,
     h("div", { class: "card empty" }, "No releases yet."));
   const cards = ov.map((repo) => h("div", { class: "card" },
-    h("div", { class: "row" }, h("b", { class: "grow" }, repo.repo), h("span", { class: "mute small" }, "lifecycle " + repo.lifecycle)),
+    h("div", { class: "row" }, h("b", { class: "grow" }, repoName(repo.repo)), h("span", { class: "mute small" }, "lifecycle " + repo.lifecycle)),
     h("div", { class: "lane" }, repo.environments.map((es, i) => envCard(repo, es, repo.environments[i + 1], envInfo)))));
   page("Environments", "What is live where. The same release, with the same verified configuration, moves left to right.", ...cards, lifecycles);
 }
@@ -101,7 +101,7 @@ function approvalCard(it) {
       toast(decision === "approve" ? "Approved and signed" : "Rejected and signed"); route(); } catch (e) { toast(e.message); }
   };
   return h("div", { class: "card" },
-    h("div", { class: "row" }, h("b", { class: "grow" }, `${r.repo} → ${d.environment}`), chip(d.status)),
+    h("div", { class: "row" }, h("b", { class: "grow" }, `${repoName(r.repo)} → ${d.environment}`), chip(d.status)),
     h("div", { class: "small", style: "margin:6px 0 10px" },
       "Release ", h("a", { href: "#/releases/" + r.id }, r.id), " · commit ", h("code", {}, short(r.commit, 12)), " · pushed by ", h("b", {}, r.pusher),
       " · requested by ", h("b", {}, d.requestedBy), " · ", when(d.requestedAt)),
@@ -118,7 +118,7 @@ function approvalCard(it) {
 async function viewReleases() {
   if (!features.lifecycles) return page("Releases", "Lifecycles are not enabled on this server.");
   const rels = await api("/api/releases");
-  const rows = rels.map((r) => h("tr", {}, h("td", {}, h("a", { href: "#/releases/" + r.id }, r.id)), h("td", {}, r.repo),
+  const rows = rels.map((r) => h("tr", {}, h("td", {}, h("a", { href: "#/releases/" + r.id }, r.id)), h("td", {}, repoName(r.repo)),
     h("td", {}, h("code", {}, short(r.commit, 10))), h("td", {}, r.branch), h("td", {}, r.pusher), h("td", { class: "small" }, when(r.createdAt))));
   page("Releases", "Every pushed commit becomes one immutable release that moves through its lifecycle.",
     h("div", { class: "card" }, rels.length ? h("table", {}, h("tr", {}, ...["Release", "Repository", "Commit", "Branch", "Pushed by", "Created"].map((t) => h("th", {}, t))), ...rows)
@@ -148,7 +148,7 @@ async function viewRelease(id) {
     }
     return box;
   }));
-  page("Release " + r.id, `${r.repo} · ${r.branch} · commit ${short(r.commit, 12)} · pushed by ${r.pusher}`,
+  page("Release " + r.id, `${repoName(r.repo)} · ${r.branch} · commit ${short(r.commit, 12)} · pushed by ${r.pusher}`,
     h("div", { class: "card small" }, h("div", {}, "Lifecycle ", h("b", {}, r.lifecycle), ": ", r.phases.join(" → ")),
       r.configDigest ? h("div", {}, "Pinned configuration digest ", h("code", {}, r.configDigest)) : h("div", { class: "mute" }, "Configuration is pinned at the first successful deployment."),
       r.configRootHashes ? Object.entries(r.configRootHashes).map(([ws, hh]) => h("div", { class: "mute" }, ws, ": ", h("code", {}, short(hh, 16)))) : null),
@@ -159,10 +159,11 @@ async function viewRelease(id) {
 async function viewRepos() {
   if (!features.repos) return page("Repositories", "Built-in repositories are not enabled on this server (set OPRELEASE_REPOS=true).");
   const repos = await api("/api/repos");
-  const name = h("input", { placeholder: "repository name", pattern: "[A-Za-z0-9][A-Za-z0-9_.-]*", required: true });
+  const name = h("input", { placeholder: "repository name", pattern: "[A-Za-z0-9][A-Za-z0-9_.\\-]*", maxlength: "100", required: true, title: "Letters, digits, -, _ and ." });
   const create = async (e) => { e.preventDefault();
+    if (repos.some((r) => r.fullName === `${me}/${name.value}`)) return toast(`${me}/${name.value} already exists`);
     try { const r = await api("/api/repos", { method: "POST", body: { Name: name.value } }); location.hash = `#/repos/${r.fullName}`; } catch (err) { toast(err.message); } };
-  page("Repositories", "Git repositories hosted by Oprelease. A push to the default branch starts a release, exactly like a GitHub webhook.",
+  page("Repositories", "Git repositories hosted by Ops-release.ai. A push to the default branch starts a release, exactly like a GitHub webhook.",
     h("form", { class: "card row", onsubmit: create }, h("b", {}, "New repository"), h("span", { class: "mute" }, me + " /"), name, h("button", { class: "primary" }, "Create")),
     h("div", { class: "card" }, repos.length ? h("table", {}, h("tr", {}, ...["Repository", "Default branch", "Clone URL", ""].map((t) => h("th", {}, t))),
       ...repos.map((r) => h("tr", {}, h("td", {}, h("a", { href: "#/repos/" + r.fullName }, r.fullName)), h("td", {}, r.defaultBranch),
@@ -204,14 +205,17 @@ async function viewAudit() {
 // Navigation follows a Forward Deployed Engineer's day.
 const routes = [
   ["home", "My day", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
-  ["environments", "Deployments", viewEnvironments], ["approvals", "Sign-offs", viewApprovals], ["releases", "Releases", viewReleases],
-  ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data", () => viewExplorer("")], ["audit", "Evidence", viewAudit],
+  ["environments", "Environments", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases],
+  ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data explorer", () => viewExplorer("")], ["audit", "Audit trail", viewAudit],
 ];
+// Built-in repositories are stored as hosted:owner/name; people see owner/name.
+const repoName = (s) => String(s || "").replace(/^hosted:/, "");
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
   document.getElementById("nav").replaceChildren(...routes.filter(([k]) => (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k))).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,
     k === "approvals" ? h("span", { class: "badge", id: "apprBadge", style: "display:none" }, "0") : null)),
-    features.customer ? "" : h("a", { href: "/runs" }, "Runs"));
+    features.customer ? "" : h("a", { href: "/runs" }, "Runs"),
+    h("a", { href: "#", class: "navsignout", onclick: (ev) => { ev.preventDefault(); signOut(); } }, `Sign out (${me})`));
 }
 // Customer accounts see their engagements and what waits for their sign-off.
 const CUSTOMER_PAGES = ["home", "engagements", "approvals", "audit"];
@@ -223,6 +227,7 @@ async function route() {
   const parts = path.split("/").filter(Boolean);
   const top = parts[0] || (features.engagements ? "home" : "environments");
   renderNav(top);
+  document.querySelector("header").classList.remove("open");
   $main.className = "";
   try {
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
@@ -231,13 +236,18 @@ async function route() {
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
     else if (top === "explorer") await viewExplorer(query);
     else if (top === "modules") await viewModules(query);
-    else await (routes.find((r) => r[0] === top) || routes[0])[2]();
+    else if (routes.some((r) => r[0] === top)) await routes.find((r) => r[0] === top)[2]();
+    else page("Page not found", "There is no page at this address. Use the menu above, or go back to the start.", h("a", { class: "btn", href: "#/" }, "Go to the start"));
     if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge((i || []).filter((x) => x.canDecide).length)).catch(() => {});
   } catch (e) { page("Something went wrong", e.message); }
 }
 (async () => {
   try { me = (await api("/api/me")).login; features = await api("/api/features"); } catch (e) { return; }
   document.getElementById("who").replaceChildren(me, " ", h("button", { class: "signout", type: "button", onclick: signOut }, "Sign out"));
+  // Narrow screens: the menu opens from a button instead of scrolling out of sight.
+  const head = document.querySelector("header");
+  head.insertBefore(h("button", { class: "menubtn", type: "button", "aria-label": "Menu", "aria-controls": "nav",
+    onclick: (ev) => { const open = head.classList.toggle("open"); ev.currentTarget.setAttribute("aria-expanded", String(open)); } }, "☰ Menu"), document.getElementById("nav"));
   if (features.assistant && features.engagements) mountChat();
   window.addEventListener("hashchange", route);
   route();
