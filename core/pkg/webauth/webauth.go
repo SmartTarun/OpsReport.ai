@@ -42,6 +42,10 @@ type Authenticator struct {
 	SessionTTL    time.Duration
 	SecureCookies bool // set Secure on cookies (true behind TLS)
 	Now           func() time.Time
+	// Bearer checks a personal access token sent as "Authorization: Bearer
+	// <token>" (the command-line tool) and returns its owner; nil = cookies
+	// only. The owner must still be an allowed login.
+	Bearer func(token string) (login string, ok bool)
 }
 
 var ErrNoSession = errors.New("webauth: no valid session")
@@ -111,6 +115,17 @@ func (a *Authenticator) Parse(v string) (Identity, error) {
 
 // FromRequest returns the request's session identity.
 func (a *Authenticator) FromRequest(r *http.Request) (Identity, error) {
+	if h := r.Header.Get("Authorization"); a.Bearer != nil && h != "" {
+		tok, ok := strings.CutPrefix(h, "Bearer ")
+		if !ok {
+			return Identity{}, ErrNoSession
+		}
+		login, ok := a.Bearer(strings.TrimSpace(tok))
+		if !ok || !a.allowed(login) {
+			return Identity{}, ErrNoSession
+		}
+		return Identity{Login: login, Expires: a.now().Add(time.Minute).Unix()}, nil
+	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil {
 		return Identity{}, ErrNoSession
