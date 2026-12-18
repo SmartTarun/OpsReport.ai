@@ -58,6 +58,7 @@ type Element struct {
 type Box struct {
 	X, Y, W, H float64
 	Fill       string // hex
+	LogoFrame  bool   // drawn only when the deck has a logo
 }
 
 // Text is a text box.
@@ -226,6 +227,9 @@ func slideXML(s Slide, haveImage bool, font string) (string, bool, error) {
 		switch {
 		case el.Box != nil:
 			x := el.Box
+			if x.LogoFrame && !haveImage {
+				continue
+			}
 			fmt.Fprintf(&b, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Box %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="%s"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>`,
 				id, id, e(x.X), e(x.Y), e(x.W), e(x.H), colour(x.Fill, "DDDDDD"))
 		case el.Text != nil:

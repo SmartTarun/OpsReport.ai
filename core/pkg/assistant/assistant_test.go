@@ -218,7 +218,7 @@ func TestGoLivePlan(t *testing.T) {
 	}
 	d, _ := a.Eng.Deliverable(e.ID, m.Deliverable)
 	for _, want := range []string{"# Go-live plan: Payments platform", "(48 days)", "- [ ] All must-have requirements delivered (2 outstanding)",
-		"Promote the signed release to **prod**", "## Rollback"} {
+		"Release to **prod**", "## Rollback"} {
 		if !strings.Contains(d.Content, want) {
 			t.Errorf("missing %q in\n%s", want, d.Content)
 		}

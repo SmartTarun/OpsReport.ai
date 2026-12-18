@@ -75,6 +75,16 @@ func TestEngagementsAPI_FromRequirementsToSignedCommit(t *testing.T) {
 	if blob, err := c.repos.Blob(ctx, "tarun", "payments-infra", "main", ".oprelease.yml"); err != nil || !strings.Contains(string(blob), "monthlyLimit: 3000") {
 		t.Fatalf("file on main %v %s", err, blob)
 	}
+	// The repository had no Terraform or policies: starters came with it, so
+	// the first release can run, and the draft said so.
+	if !strings.Contains(strings.Join(dl.Checks, "\n"), "starter files come with the commit") {
+		t.Fatalf("checks %v", dl.Checks)
+	}
+	for _, f := range []string{"infra/app/main.tf", "policies/security.rego", "policies/network.rego"} {
+		if blob, err := c.repos.Blob(ctx, "tarun", "payments-infra", "main", f); err != nil || len(blob) == 0 {
+			t.Fatalf("starter %s on main: %v", f, err)
+		}
+	}
 	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/deliverables/"+dl.ID+"/merge", map[string]string{}, nil); code != http.StatusConflict {
 		t.Fatalf("merged twice: %d", code)
 	}

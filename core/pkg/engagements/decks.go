@@ -38,6 +38,7 @@ type DeckInput struct {
 	Notes    []string       // speaker notes by slide; empty entries keep the draft
 	Delivery []DeliveryFact // what runs where
 	Evidence *Evidence      // hand-over: the checked evidence pack
+	Author   string         // display name for the cover; empty: the login
 }
 
 // SlideOutline is a slide's title and its drafted speaker notes.
@@ -62,7 +63,12 @@ func day(t time.Time) string { return t.Format("2 Jan 2006") }
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
+		cut := string(r[:n-1])
+		// End on a word, not halfway through one.
+		if i := strings.LastIndexByte(cut, ' '); i > len(cut)*2/3 {
+			cut = cut[:i]
+		}
+		return strings.TrimRight(cut, " ,;:") + "…"
 	}
 	return s
 }
@@ -117,7 +123,7 @@ func (l *layout) text(x, y, w, h float64, paras ...deck.Para) deck.Element {
 func (l *layout) title(by string, now time.Time, notes string) {
 	l.slides = append(l.slides, deck.Slide{Background: l.primary, Notes: notes, Elements: []deck.Element{
 		{Box: &deck.Box{X: 0, Y: 520, W: deck.PageW, H: 20, Fill: l.accent}},
-		{Box: &deck.Box{X: 772, Y: 36, W: 148, H: 74, Fill: "FFFFFF"}},
+		{Box: &deck.Box{X: 772, Y: 36, W: 148, H: 74, Fill: "FFFFFF", LogoFrame: true}},
 		{Image: &deck.Image{X: 786, Y: 46, W: 120, H: 54}},
 		l.text(64, 150, 680, 30, deck.Para{Text: l.e.Customer, Size: 18, Color: "E6E9F0"}),
 		l.text(64, 186, 820, 110, deck.Para{Text: l.e.Name, Size: 40, Bold: true, Color: "FFFFFF"}),
@@ -303,10 +309,14 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 		mustDone := len(must) - len(openMust)
 		plan := ""
 		planReady := false
+		// dels are newest first: take the newest signed plan, else the newest draft.
 		for _, d := range dels {
-			if d.Kind == "golive-plan" {
-				plan = d.Content
-				planReady = d.Status == "signed-off" || d.Status == "applied"
+			if d.Kind != "golive-plan" {
+				continue
+			}
+			signed := d.Status == "signed-off" || d.Status == "applied" || d.Status == "merged"
+			if plan == "" || signed && !planReady {
+				plan, planReady = d.Content, signed
 			}
 		}
 		waitingApproval, live := 0, 0
@@ -339,11 +349,11 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 		steps := []deck.Para{}
 		for i, t := range planSection(plan, "cut-?over|cutover|steps on the day") {
 			if i < 7 {
-				steps = append(steps, bullet(fmt.Sprintf("%d. %s", i+1, clip(t, 150))))
+				steps = append(steps, bullet(fmt.Sprintf("%d. %s", i+1, clip(t, 200))))
 			}
 		}
 		if rb := planSection(plan, "rollback"); len(rb) > 0 {
-			steps = append(steps, head("If it goes wrong", l.primary), bullet(clip(rb[0], 160)))
+			steps = append(steps, deck.Para{Text: " ", Size: 8}, head("If it goes wrong", l.primary), bullet(clip(rb[0], 220)))
 		}
 		if len(steps) == 0 {
 			steps = append(steps, deck.Para{Text: "The go-live plan is not drafted yet. Draft it in Ops-release.ai, then make this deck again.", Size: 18, Color: quiet})

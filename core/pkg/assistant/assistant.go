@@ -21,7 +21,11 @@ type Assistant struct {
 	Modules func(ctx context.Context) ([]modules.Module, error)
 	// SchemaURL is put at the top of drafted pipeline files.
 	SchemaURL string
-	Now       func() time.Time
+	// RepoHas reports whether repo's default branch has files ending in
+	// suffix in dir (nil: assume not), so drafts list the starter files
+	// their commit brings.
+	RepoHas func(ctx context.Context, repo, dir, suffix string) bool
+	Now     func() time.Time
 }
 
 func (a *Assistant) now() time.Time {
@@ -61,7 +65,7 @@ Rules:
 - Copy figures exactly as the CONTEXT writes them (for example "5 minutes", "12,500 USD").
 - Cite sources inline with their labels, for example [D1] for a document passage, [R2] for a requirement and [L1] for live delivery data.
 - Be concise: a short answer first, then up to five bullet points.
-- You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Oprelease. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
+- You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Ops-release.ai. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
 
 var (
 	draftPipelineRE = regexp.MustCompile(`(?i)\b(draft|generate|create|write|build|propose|make)\b.*\b(pipeline|\.?oprelease\.ya?ml|yaml)\b`)
