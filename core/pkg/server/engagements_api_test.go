@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -137,5 +139,65 @@ func TestEngagementsAPI_SampleEngagement(t *testing.T) {
 	}
 	if code := c.call("tarun", "GET", "/api/engagements/"+e.ID, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("sample still there %d", code)
+	}
+}
+
+func TestEngagementsAPI_ClientDeckAndSignOffRequest(t *testing.T) {
+	c := setupConsoleWith(t, func(o *Options) { o.Roles = Roles{Customers: []string{"bob"}} })
+	var e engagements.Engagement
+	c.call("tarun", "POST", "/api/engagements/sample", map[string]any{}, &e)
+
+	if code := c.call("tarun", "PUT", "/api/engagements/"+e.ID+"/brand", map[string]any{"primary": "#C8102E", "accent": "FFB81C"}, &e); code != 200 || e.Brand == nil || e.Brand.Primary != "C8102E" {
+		t.Fatalf("brand %d %+v", code, e.Brand)
+	}
+	if code := c.call("tarun", "PUT", "/api/engagements/"+e.ID+"/brand", map[string]any{"primary": "red"}, nil); code != 400 {
+		t.Fatalf("bad colour %d", code)
+	}
+	png := base64.StdEncoding.EncodeToString(append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...))
+	if code := c.call("tarun", "PUT", "/api/engagements/"+e.ID+"/brand/logo", map[string]any{"contentBase64": png}, nil); code != 200 {
+		t.Fatalf("logo %d", code)
+	}
+	if code := c.call("bob", "PUT", "/api/engagements/"+e.ID+"/brand", map[string]any{"primary": "000000"}, nil); code != 403 {
+		t.Fatalf("customer changed the brand: %d", code)
+	}
+
+	var card engagementCard
+	c.call("tarun", "GET", "/api/engagements/"+e.ID, nil, &card)
+	if card.AwaitingCustomer != 1 || card.SignOffRequestedAt != nil {
+		t.Fatalf("card before request %+v", card)
+	}
+	if code := c.call("bob", "POST", "/api/engagements/"+e.ID+"/signoff-request", map[string]any{}, nil); code != 403 {
+		t.Fatalf("customer asked themselves: %d", code)
+	}
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/signoff-request", map[string]any{}, nil); code != 200 {
+		t.Fatalf("request %d", code)
+	}
+	c.call("tarun", "GET", "/api/engagements/"+e.ID, nil, &card)
+	if card.SignOffRequestedAt == nil {
+		t.Fatal("request not on the card")
+	}
+
+	var d engagements.DeckRecord
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/decks", map[string]any{"kind": "scope-review"}, &d); code != 201 || d.Slides < 4 {
+		t.Fatalf("deck %d %+v", code, d)
+	}
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/decks", map[string]any{"kind": "other"}, nil); code != 400 {
+		t.Fatalf("unknown kind %d", code)
+	}
+	var list []engagements.DeckRecord
+	if c.call("bob", "GET", "/api/engagements/"+e.ID+"/decks", nil, &list); len(list) != 1 {
+		t.Fatalf("customer cannot list decks: %d", len(list))
+	}
+	req, _ := http.NewRequest("GET", c.srv.URL+"/api/engagements/"+e.ID+"/decks/"+d.ID+"/file", nil)
+	v, _ := c.auth.Issue(webauth.Identity{Login: "tarun"})
+	req.AddCookie(&http.Cookie{Name: webauth.SessionCookie, Value: v})
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !bytes.HasPrefix(raw, []byte("PK")) || !strings.Contains(res.Header.Get("Content-Disposition"), ".pptx") {
+		t.Fatalf("download %d %q", res.StatusCode, res.Header.Get("Content-Disposition"))
 	}
 }
