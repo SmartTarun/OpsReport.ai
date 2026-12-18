@@ -3,7 +3,8 @@
 // (local model), drafted deliverables with signed sign-off, the engagement
 // map from the data layer, and the compliance evidence pack.
 // Uses h(), api(), toast(), page(), short(), when(), chip() from app.js and
-// lineageSVG() from explorer.js. Values go through textContent only.
+// dot(), lbl(), exHref() and TYPE_COLORS from explorer.js. Values go through
+// textContent only.
 "use strict";
 
 const STAGES = ["discovery", "build", "go-live", "hypercare", "closed"];
@@ -679,13 +680,88 @@ async function tabMap(body, e) {
   const objs = full.objects.filter((o) => keep.has(o.type) && (o.type !== "engagement" || o.id === e.id));
   const ids = new Set(objs.map(k));
   const sub = { root: full.root, objects: objs, links: full.links.filter((l) => ids.has(k(l.from)) && ids.has(k(l.to))) };
-  const byType = {};
-  for (const o of sub.objects) (byType[o.type] ||= []).push(o);
-  body.append(h("div", { class: "xgrid" },
-    h("div", { class: "card" }, h("b", {}, "Engagement map"), h("span", { class: "mute small" }, "  the customer, documents, requirements, deliverables, repositories and environments, linked in the data layer"),
-      lineageSVG(sub), h("a", { class: "btn", href: exHref({ type: "engagement", id: e.id }) }, "Open in Data explorer (history, properties)")),
-    h("div", { class: "card" }, h("b", {}, "Linked records"), ...Object.entries(byType).map(([t, os]) => h("div", { class: "lgroup" }, h("div", { class: "small mute" }, `${t} (${os.length})`),
-      ...os.map((o) => h("a", { class: "lchip", href: exHref({ type: o.type, id: o.id }) }, dot(o.type), lbl(o.label))))))));
+  body.append(h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement map"),
+      h("a", { class: "btn", href: exHref({ type: "engagement", id: e.id }) }, "Open in Data explorer (history, properties)")),
+    h("p", { class: "small mute", style: "margin:2px 0 0" }, "Where the work comes from on the left, what delivers it on the right. Point at a record to see what it is linked to; click it to open its history."),
+    engagementMap(sub, e)));
+}
+
+// MAP_LANES groups the engagement's records: the customer, their documents
+// and the agreed scope on the left; deliverables, code, environments and
+// people on the right.
+const MAP_LANES = [["left", "customer", "Customer"], ["left", "document", "Documents"], ["left", "requirement", "Scope"],
+  ["right", "deliverable", "Deliverables"], ["right", "repository", "Code"], ["right", "environment", "Environments"], ["right", "person", "People"]];
+
+// engagementMap draws the engagement in the middle and its records in
+// labelled lanes, so no label sits on another. One line joins the
+// engagement to each lane. Pointing at (or tabbing to) a record draws its
+// own links and fades everything it is not linked to.
+function engagementMap(sub, e) {
+  const NS = "http://www.w3.org/2000/svg";
+  const key = (r) => r.type + "\u0000" + r.id;
+  const rootKey = key(sub.root);
+  const links = new Map();
+  const link = (a, b, rel) => (links.get(a) || links.set(a, []).get(a)).push({ k: b, rel });
+  for (const l of sub.links) { const a = key(l.from), b = key(l.to); if (a !== b) { link(a, b, l.rel); link(b, a, l.rel); } }
+  const team = new Set(e.team || []), sponsors = new Set(e.sponsors || []);
+  const name = (o) => (o.type === "person" ? personName(o.label || o.id) : lbl(o.label));
+  const note = (o) => o.type !== "person" ? "" : sponsors.has(o.id) || sponsors.has(o.label) ? "customer sponsor" : team.has(o.id) || team.has(o.label) ? "delivery team" : "";
+  const chips = new Map(), lanes = [];
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "emlines"); svg.setAttribute("aria-hidden", "true");
+  const root = sub.objects.find((o) => key(o) === rootKey) || { type: "engagement", label: e.name };
+  const center = h("div", { class: "emcenter" }, dot("engagement"), h("b", {}, e.name), h("div", { class: "small mute" }, `${e.customer} · ${e.stage}`));
+  const wrap = h("div", { class: "emap" }, svg);
+  const col = (side) => h("div", { class: "emcol " + side }, ...MAP_LANES.filter((l) => l[0] === side).map(([, type, title]) => {
+    const os = sub.objects.filter((o) => o.type === type && key(o) !== rootKey).sort((a, b) => name(a).localeCompare(name(b)));
+    const lane = h("div", { class: "emlane", style: `--c:${TYPE_COLORS[type]}` },
+      h("h4", {}, dot(type), title, h("span", { class: "emcount" }, String(os.length))),
+      h("div", { class: "emchips" }, ...(os.length ? os.map((o) => {
+        const k = key(o), n = note(o);
+        const c = h("a", { class: "emchip", href: exHref({ type: o.type, id: o.id }), style: `--c:${TYPE_COLORS[type]}`, title: `${o.type}: ${o.label}` },
+          dot(type), h("span", { class: "t" }, name(o)), n ? h("small", {}, n) : null);
+        c.addEventListener("mouseenter", () => focus(k)); c.addEventListener("mouseleave", () => focus(null));
+        c.addEventListener("focus", () => focus(k)); c.addEventListener("blur", () => focus(null));
+        chips.set(k, c);
+        return c;
+      }) : [h("span", { class: "small mute" }, "none yet")])));
+    lanes.push([side, type, lane]);
+    return lane;
+  }));
+  wrap.append(col("left"), center, col("right"));
+  let active = null;
+  const path = (d, color, cls) => { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("stroke", color); p.setAttribute("class", cls); svg.append(p); };
+  const curve = (x1, y1, x2, y2) => { const dx = Math.max(40, Math.abs(x2 - x1) / 2) * Math.sign(x2 - x1 || 1); return `M${x1} ${y1}C${x1 + dx} ${y1},${x2 - dx} ${y2},${x2} ${y2}`; };
+  function draw() {
+    if (!wrap.isConnected) return;
+    const W = wrap.getBoundingClientRect(), box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - W.left, r: r.right - W.left, t: r.top - W.top, b: r.bottom - W.top, y: (r.top + r.bottom) / 2 - W.top, x: (r.left + r.right) / 2 - W.left }; };
+    svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${W.width} ${W.height}`);
+    const c = box(center), wide = W.width >= 760;
+    if (wide) for (const [side, type, lane] of lanes) { const b = box(lane); side === "left" ? path(curve(c.l, c.y, b.r, b.y), TYPE_COLORS[type], "lane") : path(curve(c.r, c.y, b.l, b.y), TYPE_COLORS[type], "lane"); }
+    if (!active) return;
+    const a = active === rootKey ? center : chips.get(active); if (!a) return;
+    const A = box(a);
+    for (const { k } of links.get(active) || []) {
+      const t = k === rootKey ? center : chips.get(k); if (!t) continue;
+      const B = box(t), o = chips.get(k) ? sub.objects.find((x) => key(x) === k) : root;
+      const fromRight = B.x > A.x;
+      path(curve(fromRight ? A.r : A.l, A.y, fromRight ? B.l : B.r, B.y), TYPE_COLORS[o.type] || "#888", "hot");
+    }
+  }
+  function focus(k) {
+    active = k;
+    wrap.classList.toggle("focus", !!k);
+    const near = new Set(k ? [k, ...(links.get(k) || []).map((x) => x.k)] : []);
+    for (const [ck, c] of chips) c.classList.toggle("on", near.has(ck));
+    center.classList.toggle("on", near.has(rootKey));
+    draw();
+  }
+  center.addEventListener("mouseenter", () => focus(rootKey)); center.addEventListener("mouseleave", () => focus(null));
+  if (window.ResizeObserver) new ResizeObserver(() => draw()).observe(wrap);
+  let tries = 0;
+  requestAnimationFrame(function wait() { if (wrap.isConnected) draw(); else if (tries++ < 120) requestAnimationFrame(wait); });
+  return wrap;
 }
 
 async function tabEvidence(body, e) {
