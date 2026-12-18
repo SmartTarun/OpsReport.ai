@@ -51,6 +51,7 @@ type Engagement struct {
 	Repos        []string  `json:"repos"`            // repositories delivering it (owner/name)
 	Environments []string  `json:"environments"`     // e.g. dev, qa, prod
 	Team         []string  `json:"team"`
+	Sample       bool      `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
 	CreatedBy    string    `json:"createdBy"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`

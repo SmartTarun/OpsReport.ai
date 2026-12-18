@@ -46,14 +46,14 @@ async function viewEnvironments() {
   if (!features.lifecycles) return page("Environments", "Lifecycles are not enabled on this server (set OPRELEASE_LIFECYCLE_FILE).");
   const [cfg, ov] = await Promise.all([api("/api/environments"), api("/api/overview")]);
   const envInfo = Object.fromEntries(cfg.environments.map((e) => [e.name, e]));
-  const lifecycles = h("div", { class: "card" }, h("b", {}, "Lifecycles"),
+  const lifecycles = h("div", { class: "card" }, h("b", {}, term("Release paths", "lifecycles")),
     ...cfg.lifecycles.map((l) => h("div", { class: "small", style: "margin-top:6px" },
       h("b", {}, l.name), cfg.default === l.name ? " (default): " : ": ",
       l.phases.map((p) => `${p}${envInfo[p].approvals ? ` [${envInfo[p].approvals} approval${envInfo[p].approvals > 1 ? "s" : ""}]` : " [auto]"}`).join("  →  "))));
   if (!ov.length) return page("Environments", "What is live where. Push to a release branch to create the first release.", lifecycles,
     h("div", { class: "card empty" }, "No releases yet."));
   const cards = ov.map((repo) => h("div", { class: "card" },
-    h("div", { class: "row" }, h("b", { class: "grow" }, repoName(repo.repo)), h("span", { class: "mute small" }, "lifecycle " + repo.lifecycle)),
+    h("div", { class: "row" }, h("b", { class: "grow" }, repoName(repo.repo)), h("span", { class: "mute small" }, "release path ", term(repo.lifecycle, "lifecycle"))),
     h("div", { class: "lane" }, repo.environments.map((es, i) => envCard(repo, es, repo.environments[i + 1], envInfo)))));
   page("Environments", "What is live where. The same release, with the same verified configuration, moves left to right.", ...cards, lifecycles);
 }
@@ -89,7 +89,7 @@ async function viewApprovals() {
   const items = (await api("/api/approvals")) || [];
   setBadge(items.filter((i) => i.canDecide).length);
   if (!items.length) return page("Approvals", "Deployments waiting for your signed decision.", h("div", { class: "card empty" }, "Inbox zero. Nothing is waiting for approval."));
-  page("Approvals", "Each decision is signed (DSSE, Ed25519), bound to this release's commit and configuration digest, and written to the audit trail.",
+  page("Approvals", ["Each decision is ", term("signed and tamper-proof", "DSSE envelope, Ed25519 signature"), ", tied to this release's exact code and ", term("settings fingerprint", "configuration digest"), ", and written to the audit trail."],
     ...items.map(approvalCard));
 }
 
@@ -105,7 +105,7 @@ function approvalCard(it) {
     h("div", { class: "small", style: "margin:6px 0 10px" },
       "Release ", h("a", { href: "#/releases/" + r.id }, r.id), " · commit ", h("code", {}, short(r.commit, 12)), " · pushed by ", h("b", {}, r.pusher),
       " · requested by ", h("b", {}, d.requestedBy), " · ", when(d.requestedAt)),
-    r.configDigest ? h("div", { class: "small mute" }, "Configuration digest ", h("code", {}, short(r.configDigest, 16)), " (verified upstream)") : null,
+    r.configDigest ? h("div", { class: "small mute" }, term("Settings fingerprint", "configuration digest"), " ", h("code", {}, short(r.configDigest, 16)), " (checked before this step)") : null,
     h("div", { class: "small", style: "margin:8px 0" }, `${d.approvers.length} of ${d.requiredApprovals} approvals`,
       d.approvers.length ? ": " + d.approvers.join(", ") : ""),
     it.canDecide
@@ -120,7 +120,7 @@ async function viewReleases() {
   const rels = await api("/api/releases");
   const rows = rels.map((r) => h("tr", {}, h("td", {}, h("a", { href: "#/releases/" + r.id }, r.id)), h("td", {}, repoName(r.repo)),
     h("td", {}, h("code", {}, short(r.commit, 10))), h("td", {}, r.branch), h("td", {}, r.pusher), h("td", { class: "small" }, when(r.createdAt))));
-  page("Releases", "Every pushed commit becomes one immutable release that moves through its lifecycle.",
+  page("Releases", ["Every pushed commit becomes one release that cannot be changed and moves along its ", term("release path", "lifecycle"), "."],
     h("div", { class: "card" }, rels.length ? h("table", {}, h("tr", {}, ...["Release", "Repository", "Commit", "Branch", "Pushed by", "Created"].map((t) => h("th", {}, t))), ...rows)
       : h("div", { class: "empty" }, "No releases yet.")));
 }
@@ -134,7 +134,7 @@ async function viewRelease(id) {
     for (const d of ds) {
       box.append(h("div", { class: "small", style: "margin-top:8px" }, h("b", {}, d.id), " requested by ", d.requestedBy, " · ", when(d.requestedAt),
         d.runId ? [" · run ", h("a", { href: "/api/runs/" + d.runId }, d.runId)] : null,
-        d.bundleDigest ? [" · bundle ", h("code", {}, short(d.bundleDigest, 12))] : null, d.reason ? h("div", { class: "mute" }, d.reason) : null));
+        d.bundleDigest ? [" · ", term("signed bundle", "release bundle digest"), " ", h("code", {}, short(d.bundleDigest, 12))] : null, d.reason ? h("div", { class: "mute" }, d.reason) : null));
       if (d.approvals.length) {
         const v = await api(`/api/deployments/${d.id}/approvals`);
         box.append(h("div", { class: "small", style: "margin-top:6px" },
@@ -149,8 +149,8 @@ async function viewRelease(id) {
     return box;
   }));
   page("Release " + r.id, `${repoName(r.repo)} · ${r.branch} · commit ${short(r.commit, 12)} · pushed by ${r.pusher}`,
-    h("div", { class: "card small" }, h("div", {}, "Lifecycle ", h("b", {}, r.lifecycle), ": ", r.phases.join(" → ")),
-      r.configDigest ? h("div", {}, "Pinned configuration digest ", h("code", {}, r.configDigest)) : h("div", { class: "mute" }, "Configuration is pinned at the first successful deployment."),
+    h("div", { class: "card small" }, h("div", {}, term("Release path", "lifecycle"), " ", h("b", {}, r.lifecycle), ": ", r.phases.join(" → ")),
+      r.configDigest ? h("div", {}, term("Settings fingerprint", "pinned configuration digest"), " ", h("code", {}, r.configDigest)) : h("div", { class: "mute" }, "The settings are fixed at the first successful deployment."),
       r.configRootHashes ? Object.entries(r.configRootHashes).map(([ws, hh]) => h("div", { class: "mute" }, ws, ": ", h("code", {}, short(hh, 16)))) : null),
     ...sections);
 }
@@ -195,7 +195,7 @@ async function viewAudit() {
     h("td", {}, chip(e.kind.split(".").pop()), " ", h("span", { class: "small" }, e.kind)), h("td", {}, (e.detail || {}).actor),
     h("td", { class: "small" }, Object.entries(e.detail || {}).filter(([k, v]) => k !== "actor" && v).map(([k, v]) => `${k}=${/^sha256:/.test(v) ? short(v, 12) : String(v).slice(0, 60)}`).join("  ")),
     h("td", {}, h("code", { class: "mute" }, short(e.hash, 10)))));
-  page("Audit trail", "Append-only and hash-chained: each entry commits to the previous one, so any edit, deletion or reordering is detected.",
+  page("Audit trail", ["Entries are only ever added, and each one is ", term("sealed to the one before", "append-only, hash-chained journal"), ", so any edit, deletion or reordering is detected."],
     h("div", { class: "card row" }, h("span", { class: "chip " + (a.verified ? "succeeded" : "failed") }, a.verified ? "chain verified" : "chain BROKEN"),
       h("span", { class: "mute" }, `${a.entries.length} entries`), a.error ? h("span", { class: "chip failed" }, a.error) : null),
     h("div", { class: "card" }, h("table", {}, h("tr", {}, ...["#", "Time", "Event", "Actor", "Detail", "Hash"].map((t) => h("th", {}, t))), ...rows)));
@@ -210,6 +210,8 @@ const routes = [
 ];
 // Built-in repositories are stored as hosted:owner/name; people see owner/name.
 const repoName = (s) => String(s || "").replace(/^hosted:/, "");
+// A plain word, with the technical term on hover for engineers and auditors.
+const term = (plain, tech) => h("span", { class: "term", title: tech, tabindex: "0" }, plain);
 function setBadge(n) { const b = document.getElementById("apprBadge"); if (b) { b.textContent = n; b.style.display = n ? "inline-block" : "none"; } }
 function renderNav(cur) {
   document.getElementById("nav").replaceChildren(...routes.filter(([k]) => (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k))).map(([k, label]) => h("a", { href: "#/" + k, class: cur === k ? "on" : "" }, label,

@@ -116,3 +116,26 @@ func TestEngagementsAPI_WritesNeedCSRFHeader(t *testing.T) {
 		t.Fatalf("write without X-Requested-With: %d", res.StatusCode)
 	}
 }
+
+func TestEngagementsAPI_SampleEngagement(t *testing.T) {
+	c := setupConsole(t)
+	var e engagements.Engagement
+	if code := c.call("tarun", "POST", "/api/engagements/sample", map[string]any{}, &e); code != 201 || !e.Sample {
+		t.Fatalf("sample %d %+v", code, e)
+	}
+	var reqs []engagements.Requirement
+	if c.call("tarun", "GET", "/api/engagements/"+e.ID+"/requirements", nil, &reqs); len(reqs) != 4 {
+		t.Fatalf("sample requirements: %d", len(reqs))
+	}
+	var real engagements.Engagement
+	c.call("tarun", "POST", "/api/engagements", map[string]any{"name": "Real", "customer": "Bank"}, &real)
+	if code := c.call("tarun", "DELETE", "/api/engagements/"+real.ID, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("real engagement delete %d", code)
+	}
+	if code := c.call("tarun", "DELETE", "/api/engagements/"+e.ID, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("sample delete %d", code)
+	}
+	if code := c.call("tarun", "GET", "/api/engagements/"+e.ID, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("sample still there %d", code)
+	}
+}

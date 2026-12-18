@@ -56,13 +56,28 @@ async function viewHome() {
     h("div", { class: "homegrid" },
       h("div", {}, h("div", { class: "row", style: "margin-bottom:8px" }, h("b", { class: "grow" }, "Engagements by go-live"),
         h("a", { class: "btn", href: "#/engagements?new=1" }, "+ New engagement")),
-        cards.length ? h("div", { class: "ecards" }, cards) : h("div", { class: "card empty" }, "No engagements yet. Create one for your first customer.")),
+        cards.length ? h("div", { class: "ecards" }, cards) : welcome()),
       h("div", {},
         h("div", { class: "card" }, h("b", {}, "Waiting on you"), todo.length ? h("div", { class: "todos" }, todo) : h("div", { class: "mute small", style: "margin-top:6px" }, "Nothing. Nice.")),
         h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(t.assistant)),
           h("p", { class: "small mute" }, "Reads your customer documents, requirements and live delivery data. Runs on a local model through Ollama: no data leaves this machine and there is no per-token cost."),
           ...active.filter((e) => e.documents).slice(0, 2).map((e) => h("a", { class: "btn", style: "margin-right:6px", href: engHref(e.id, "assistant") }, `Ask about ${e.customer}`))),
         h("div", { class: "card" }, h("b", {}, "Latest deployments"), runs.length ? h("table", {}, ...runs) : h("div", { class: "mute small" }, "No deployments yet.")))));
+}
+
+// welcome is the empty Home: what the product does and two ways to begin.
+function welcome() {
+  if (features.customer) return h("div", { class: "card empty" }, "No engagements are shared with you yet. Your delivery team will add you when one starts.");
+  const explore = async (ev) => {
+    ev.target.disabled = true;
+    try { const e = await api("/api/engagements/sample", { method: "POST", body: {} }); location.hash = engHref(e.id); }
+    catch (err) { ev.target.disabled = false; toast(err.message); }
+  };
+  return h("div", { class: "card welcome" }, h("b", {}, "Welcome to Ops-release.ai"),
+    h("p", {}, "Take a customer engagement from signed scope to an audited go-live: upload the statement of work, agree the scope with your customer, build and release with approvals, and hand over a signed evidence pack."),
+    h("div", { class: "row" }, h("a", { class: "btn primary", href: "#/engagements?new=1" }, "Start your first engagement"),
+      h("button", { type: "button", onclick: explore }, "Explore a sample engagement")),
+    h("p", { class: "small mute" }, "The sample uses made-up data and can be deleted in one click."));
 }
 
 // ---------- Engagements ----------
@@ -93,8 +108,8 @@ async function viewEngagements(query) {
       : h("div", { class: "empty" }, "No engagements yet.")));
 }
 
-const TABS = [["overview", "Overview"], ["documents", "Documents"], ["requirements", "Business requirements"], ["assistant", "Assistant"],
-  ["deliverables", "Deliverables"], ["map", "Engagement map"], ["evidence", "Compliance evidence"]];
+const TABS = [["overview", "Overview"], ["documents", "Documents"], ["requirements", "Scope"], ["assistant", "Assistant"],
+  ["deliverables", "Deliverables"], ["map", "Engagement map"], ["evidence", "Evidence pack"]];
 
 async function viewEngagement(id, tab) {
   tab = tab || "overview";
@@ -107,6 +122,11 @@ async function viewEngagement(id, tab) {
     h("div", { class: "small mute" }, h("a", { href: "#/engagements" }, "Engagements"), " / ", e.customer),
     h("div", { class: "row", style: "margin:2px 0 4px" }, h("h1", { class: "grow", style: "margin:0" }, e.name), golive(e), h("label", { class: "small mute" }, "Stage ", stage)),
     h("p", { class: "sub" }, e.summary || `Customer: ${e.customer}`),
+    e.sample ? h("div", { class: "card row samplebar" }, h("span", { class: "grow" }, "This is a sample engagement with made-up data. Explore freely: nothing here reaches a real customer."),
+      features.customer ? null : h("button", { type: "button", onclick: async () => {
+        if (!confirm("Delete the sample engagement and everything in it?")) return;
+        try { await api(`/api/engagements/${encodeURIComponent(e.id)}`, { method: "DELETE" }); toast("Sample deleted"); location.hash = "#/home"; } catch (err) { toast(err.message); }
+      } }, "Delete the sample")) : null,
     h("div", { class: "etabs" }, ...TABS.map(([k, label]) => h("a", { href: engHref(e.id, k), class: tab === k ? "on" : "" }, label))), body);
   const views = { overview: tabOverview, documents: tabDocuments, requirements: tabRequirements, assistant: tabAssistant, deliverables: tabDeliverables, map: tabMap, evidence: tabEvidence };
   await (views[tab] || tabOverview)(body, e);
@@ -199,7 +219,7 @@ async function tabRequirements(body, e) {
       acceptance: f.acc.value.split("\n").map((x) => x.trim()).filter(Boolean) } }); route(); } catch (err) { toast(err.message); }
   } }, h("label", { class: "span2" }, "Business requirement", f.title), h("label", {}, "Priority", f.priority), h("label", { class: "span2" }, "Detail", f.detail),
     h("label", { class: "span2" }, "Acceptance criteria", f.acc), h("div", {}, h("button", { class: "primary" }, "Add requirement"))),
-  h("div", { class: "card" }, h("p", { class: "small mute", style: "margin-top:0" }, "Sign-off is signed (Ed25519) over the exact wording. Changing the wording voids it and asks for a new sign-off."),
+  h("div", { class: "card" }, h("p", { class: "small mute", style: "margin-top:0" }, ["Each sign-off is ", term("signed and tamper-proof", "Ed25519 signature over the exact wording"), ". Changing the wording cancels it and asks for a new sign-off."]),
     reqs.length ? h("table", {}, h("tr", {}, ...["Id", "Requirement", "Priority", "Status", "Customer sign-off"].map((x) => h("th", {}, x))), ...rows)
       : h("div", { class: "empty" }, "No business requirements yet.")));
 }
@@ -211,6 +231,15 @@ function msgView(m, e) {
     m.sources && m.sources.length ? h("div", { class: "srcs" }, ...m.sources.map((s, i) => h("span", { class: "src", title: s.text.slice(0, 400) }, `${s.label || "D" + (i + 1)} · ${s.title}`))) : null,
     m.deliverable ? h("a", { class: "btn", href: engHref(e.id, "deliverables") }, "Review the draft →") : null);
 }
+
+// Ready questions for the assistant follow the engagement's stage.
+const READY = {
+  discovery: ["Summarise the statement of work in five lines", "What is the customer's monthly budget?", "What is the deadline?", "Which requirements does the statement of work imply?"],
+  build: ["Which requirements are still open?", "Draft the pipeline for this engagement", "What risks should I raise with the customer?"],
+  "go-live": ["Are we ready for go-live?", "What still blocks go-live?", "Prepare the go-live plan"],
+  hypercare: ["What went live and when?", "Which sign-offs and approvals are on record?", "Summarise the engagement for the hand-over"],
+};
+READY.closed = READY.hypercare;
 
 // chatBox is one engagement's conversation: the log, suggested questions and
 // the question form. The Assistant tab and the corner chat both use it.
@@ -233,7 +262,7 @@ function chatBox(e, msgs) {
     catch (err) { wait.replaceWith(h("div", { class: "msg ai" }, h("div", { class: "bubble" }, "Error: " + err.message))); }
     send.disabled = false; end();
   };
-  const sugg = ["What is the customer's monthly budget?", "Are we ready for go-live?", "Which requirements are still open?", "Draft the pipeline for this engagement", "Prepare the go-live plan"];
+  const sugg = READY[e && e.stage] || READY.discovery;
   return { log, input, end, sugg: h("div", { class: "sugg" }, ...sugg.map((s) => h("button", { type: "button", onclick: () => ask(s) }, s))),
     form: h("form", { class: "row", onsubmit: (ev) => { ev.preventDefault(); ask(); } }, input, send) };
 }
@@ -282,7 +311,7 @@ async function tabDeliverables(body, e) {
     d.problems && d.problems.length ? h("div", { class: "probs" }, ...d.problems.map((p) => h("div", { class: "problem" }, h("span", { class: "chip failed" }, "problem"), p)))
       : d.kind === "pipeline" ? h("div", { class: "small", style: "margin-top:6px" }, h("span", { class: "chip succeeded" }, "valid"), " checked against the pipeline schema and module catalog") : null,
     h("pre", {}, d.content),
-    d.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${d.signOff.decision === "approve" ? "Signed off" : "Rejected"} by ${d.signOff.by} · ${when(d.signOff.at)} · digest `, h("code", {}, short(d.digest, 12))) : null,
+    d.signOff ? h("div", { class: "small" }, h("span", { class: "lock" }, "✓"), ` ${d.signOff.decision === "approve" ? "Signed off" : "Rejected"} by ${d.signOff.by} · ${when(d.signOff.at)} · `, term("fingerprint", "content digest"), " ", h("code", {}, short(d.digest, 12))) : null,
     d.appliedBranch ? h("div", { class: "small" }, "Committed to ", h("a", { href: `#/repos/${repo(d)}?ref=${encodeURIComponent(d.appliedBranch)}` }, `${repo(d)} · ${d.appliedBranch}`), " at ", h("code", {}, short(d.appliedCommit, 8))) : null,
     h("div", { class: "row", style: "margin-top:8px" },
       d.status === "draft" && d.requestedBy === me ? h("span", { class: "small mute" }, "You asked for this draft, so someone else signs it off.") : null,
@@ -317,18 +346,18 @@ async function tabEvidence(body, e) {
   const p = await api(`/api/engagements/${e.id}/evidence`);
   const ev = p.evidence;
   const so = ev.signOffs.map((s) => h("tr", {}, h("td", {}, s.kind), h("td", {}, s.title, h("div", { class: "mono small mute" }, s.id)), h("td", {}, chip(s.decision)),
-    h("td", { class: "small" }, s.by, h("div", { class: "mute" }, when(s.at))), h("td", {}, h("span", { class: "chip " + (s.verified ? "succeeded" : "failed"), title: s.problem || "" }, s.verified ? "signature verified" : "INVALID"))));
+    h("td", { class: "small" }, s.by, h("div", { class: "mute" }, when(s.at))), h("td", {}, h("span", { class: "chip " + (s.verified ? "succeeded" : "failed"), title: s.problem || "" }, s.verified ? "signature checked" : "signature does not match"))));
   const deps = p.deployments.map((d) => h("tr", {}, h("td", {}, d.repo.replace(/^hosted:/, "")), h("td", {}, d.environment), h("td", { class: "mono" }, short(d.commit, 7)),
     h("td", {}, chip(d.status)), h("td", { class: "small" }, (d.approvers || []).join(", ") || "–")));
   const runs = (p.runs || []).map((r) => h("tr", {}, h("td", { class: "mono small" }, r.ID), h("td", {}, r.Environment || "–"), h("td", {}, chip(r.Status)),
     h("td", { class: "small" }, (r.Policies || []).map((x) => `${x.id}: ${x.decision}`).join(" · ")), h("td", {}, h("code", { class: "mute" }, short(r.BundleDigest, 12)))));
   body.append(h("div", { class: "card row" },
-    h("span", { class: "chip " + (ev.auditIntact ? "succeeded" : "failed") }, ev.auditIntact ? "audit chain verified" : "audit chain BROKEN"),
+    h("span", { class: "chip " + (ev.auditIntact ? "succeeded" : "failed") }, ev.auditIntact ? "audit trail intact" : "audit trail has been changed"),
     h("span", { class: "mute small grow" }, `${ev.signOffs.length} signed sign-offs · ${ev.outstanding.length} requirements without sign-off · ${ev.audit.length} audit entries · generated ${when(ev.generatedAt)}`),
-    h("a", { class: "btn primary", href: `/api/engagements/${e.id}/evidence?download=1` }, "Download evidence pack (JSON)")),
+    h("a", { class: "btn primary", href: `/api/engagements/${e.id}/evidence?download=1` }, "Download evidence pack (JSON file)")),
   h("div", { class: "card" }, h("b", {}, "Customer sign-offs"), so.length ? h("table", {}, h("tr", {}, ...["Kind", "Item", "Decision", "By", "Signature"].map((x) => h("th", {}, x))), ...so) : h("div", { class: "mute small" }, "None yet.")),
   h("div", { class: "card" }, h("b", {}, "Deployment approvals"), deps.length ? h("table", {}, h("tr", {}, ...["Repository", "Environment", "Commit", "Status", "Approved by"].map((x) => h("th", {}, x))), ...deps) : h("div", { class: "mute small" }, "No deployments yet.")),
-  h("div", { class: "card" }, h("b", {}, "Signed policy attestations"), runs.length ? h("table", {}, h("tr", {}, ...["Run", "Environment", "Status", "Policies", "Bundle"].map((x) => h("th", {}, x))), ...runs) : h("div", { class: "mute small" }, "No sealed bundles yet.")),
+  h("div", { class: "card" }, h("b", {}, term("Signed policy checks", "signed policy attestations")), runs.length ? h("table", {}, h("tr", {}, ...["Run", "Environment", "Status", "Policies", "Signed bundle"].map((x) => h("th", {}, x))), ...runs) : h("div", { class: "mute small" }, "No signed bundles yet.")),
   h("div", { class: "card" }, h("b", {}, "Audit trail"), h("table", {}, ...ev.audit.slice().reverse().map((a) => h("tr", {}, h("td", { class: "mono small" }, "#" + a.seq), h("td", { class: "small" }, when(a.time)),
     h("td", {}, h("b", {}, a.kind)), h("td", { class: "small" }, a.holder || (a.detail && a.detail.actor) || ""), h("td", {}, h("code", { class: "mute" }, short(a.hash, 10))))))));
 }
