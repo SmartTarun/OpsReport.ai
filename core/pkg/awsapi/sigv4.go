@@ -69,6 +69,14 @@ func signV4(req *http.Request, body []byte, c Credentials, region, service strin
 	if path == "" {
 		path = "/"
 	}
+	if service != "s3" {
+		// Every service but S3 signs each path segment URI-encoded twice.
+		segs := strings.Split(path, "/")
+		for i, s := range segs {
+			segs[i] = uriEncode(s)
+		}
+		path = strings.Join(segs, "/")
+	}
 	canon := strings.Join([]string{req.Method, path, canonicalQuery(req.URL.RawQuery), ch.String(), signed, payloadHash}, "\n")
 	scope := day + "/" + region + "/" + service + "/aws4_request"
 	toSign := "AWS4-HMAC-SHA256\n" + date + "\n" + scope + "\n" + sha256Hex([]byte(canon))
@@ -132,4 +140,11 @@ func hmacSHA256(key []byte, data string) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write([]byte(data))
 	return m.Sum(nil)
+}
+
+// Sign signs req in place with Signature V4 for the given service and region,
+// for callers that build their own AWS requests (for example Bedrock).
+// body is the exact request payload.
+func Sign(req *http.Request, body []byte, c Credentials, region, service string, at time.Time) {
+	signV4(req, body, c, region, service, at, false)
 }

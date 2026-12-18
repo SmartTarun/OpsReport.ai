@@ -9,7 +9,7 @@ import (
 
 // Chunk is a searchable piece of a document or requirement.
 type Chunk struct {
-	Kind  string `json:"kind"` // doc | requirement
+	Kind  string `json:"kind"` // doc | requirement | live (a delivery fact cited by the assistant)
 	Ref   string `json:"ref"`  // document or requirement id
 	Title string `json:"title"`
 	N     int    `json:"n"` // chunk number within the source
@@ -20,6 +20,8 @@ type Chunk struct {
 type Hit struct {
 	Chunk
 	Score float64 `json:"score"`
+	// Label is how an assistant answer cites this source ("D1", "L2").
+	Label string `json:"label,omitempty"`
 }
 
 var stop = map[string]bool{}
@@ -77,10 +79,44 @@ func chunkText(text string) []string {
 	return out
 }
 
+// synonyms are the delivery acronyms and everyday words a statement of work
+// may spell differently from the question: "RPO" finds "recovery point
+// objective", and the other way round.
+var synonyms = map[string]string{
+	"rpo": "recovery point objective", "rto": "recovery time objective", "sla": "service level agreement",
+	"slo": "service level objective", "dr": "disaster recovery", "kms": "key management encryption",
+	"mfa": "multi factor authentication", "sso": "single sign on", "pci": "pci dss card",
+	"p99": "latency percentile", "latency": "p99 ms", "budget": "cost usd month", "cost": "budget usd",
+	"deadline": "go-live date", "region": "aws eu us ap", "encryption": "encrypted kms key",
+	"encrypted": "encryption kms key", "uptime": "availability", "availability": "uptime",
+	"throughput": "per second", "recovery": "rpo rto",
+}
+
+// expand adds the synonyms of each query word. Each extra word counts half,
+// so the words actually asked still rank first.
+func expand(q []string) (words []string, weight map[string]float64) {
+	weight = map[string]float64{}
+	for _, t := range q {
+		weight[t] = 1
+	}
+	for _, t := range q {
+		for _, x := range tokens(synonyms[t]) {
+			if _, ok := weight[x]; !ok {
+				weight[x] = 0.5
+			}
+		}
+	}
+	for t := range weight {
+		words = append(words, t)
+	}
+	sort.Strings(words)
+	return words, weight
+}
+
 // rank scores chunks against a query with BM25 (k1=1.2, b=0.75). Titles
 // count as part of each chunk.
 func rank(chunks []Chunk, query string, k int) []Hit {
-	q := tokens(query)
+	q, weight := expand(tokens(query))
 	if len(q) == 0 || len(chunks) == 0 {
 		return []Hit{}
 	}
@@ -121,7 +157,7 @@ func rank(chunks []Chunk, query string, k int) []Hit {
 				continue
 			}
 			idf := math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5))
-			s += idf * f * 2.2 / (f + 1.2*(0.25+0.75*float64(len(d))/avg))
+			s += weight[t] * idf * f * 2.2 / (f + 1.2*(0.25+0.75*float64(len(d))/avg))
 		}
 		if s > 0 {
 			hits = append(hits, Hit{Chunk: chunks[i], Score: math.Round(s*1000) / 1000})

@@ -32,6 +32,9 @@ var (
 	ErrNotFound = errors.New("engagements: not found")
 	ErrInvalid  = errors.New("engagements: invalid")
 	ErrState    = errors.New("engagements: not allowed in the current state")
+	// ErrSelfSignOff: four-eyes. The delivery team cannot sign off its own
+	// requirements, and nobody signs off a deliverable they asked for.
+	ErrSelfSignOff = errors.New("engagements: sign-off must come from someone else")
 )
 
 // Stages of an engagement, in business terms.
@@ -39,15 +42,26 @@ var Stages = []string{"discovery", "build", "go-live", "hypercare", "closed"}
 
 // Engagement is one customer project.
 type Engagement struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Customer     string    `json:"customer"`
-	Summary      string    `json:"summary,omitempty"`
-	Stage        string    `json:"stage"`
-	GoLive       string    `json:"goLive,omitempty"` // YYYY-MM-DD
-	Repos        []string  `json:"repos"`            // repositories delivering it (owner/name)
-	Environments []string  `json:"environments"`     // e.g. dev, qa, prod
-	Team         []string  `json:"team"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Customer     string   `json:"customer"`
+	Summary      string   `json:"summary,omitempty"`
+	Stage        string   `json:"stage"`
+	GoLive       string   `json:"goLive,omitempty"` // YYYY-MM-DD
+	Repos        []string `json:"repos"`            // repositories delivering it (owner/name)
+	Environments []string `json:"environments"`     // e.g. dev, qa, prod
+	Team         []string `json:"team"`
+	// Sponsors are the customer accounts invited to this engagement. A
+	// customer account sees only the engagements that list it (and the
+	// sample, which holds made-up data).
+	Sponsors []string `json:"sponsors"`
+	Sample   bool     `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
+	Brand    *Brand   `json:"brand,omitempty"`  // the customer's look, for client decks
+	// SignOffRequestedAt is when the team last asked the customer to sign off
+	// delivered scope.
+	SignOffRequestedAt *time.Time `json:"signOffRequestedAt,omitempty"`
+	// ScopeSignOff is the customer's signed decision on the whole scope.
+	ScopeSignOff *SignOff  `json:"scopeSignOff,omitempty"`
 	CreatedBy    string    `json:"createdBy"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
@@ -95,23 +109,28 @@ type Requirement struct {
 
 // Deliverable is work the assistant drafted for sign-off.
 type Deliverable struct {
-	ID            string    `json:"id"`
-	EngagementID  string    `json:"engagementId"`
-	Kind          string    `json:"kind"` // pipeline | golive-plan
-	Title         string    `json:"title"`
-	Content       string    `json:"content"`
-	Digest        string    `json:"digest"`
-	Repo          string    `json:"repo,omitempty"` // pipeline: target repository
-	Path          string    `json:"path,omitempty"`
-	Problems      []string  `json:"problems,omitempty"` // validation problems; must be empty to sign off
-	Status        string    `json:"status"`             // draft | signed-off | rejected | applied
-	GeneratedBy   string    `json:"generatedBy"`        // model name, or "rules"
-	Sources       []string  `json:"sources,omitempty"`  // requirement and document ids used
+	ID           string   `json:"id"`
+	EngagementID string   `json:"engagementId"`
+	Kind         string   `json:"kind"` // pipeline | golive-plan
+	Title        string   `json:"title"`
+	Content      string   `json:"content"`
+	Digest       string   `json:"digest"`
+	Repo         string   `json:"repo,omitempty"` // pipeline: target repository
+	Path         string   `json:"path,omitempty"`
+	Problems     []string `json:"problems,omitempty"` // validation problems; must be empty to sign off
+	Status       string   `json:"status"`             // draft | signed-off | rejected | applied | merged
+	GeneratedBy  string   `json:"generatedBy"`        // model name, or "rules"
+	Sources      []string `json:"sources,omitempty"`  // requirement and document ids used
+	// Checks say which facts the draft took from the documents, and which
+	// it could not find there (lines starting "Not in the documents").
+	Checks        []string  `json:"checks,omitempty"`
 	RequestedBy   string    `json:"requestedBy"`
 	CreatedAt     time.Time `json:"createdAt"`
 	SignOff       *SignOff  `json:"signOff,omitempty"`
 	AppliedBranch string    `json:"appliedBranch,omitempty"`
 	AppliedCommit string    `json:"appliedCommit,omitempty"`
+	MergedCommit  string    `json:"mergedCommit,omitempty"` // on the default branch
+	MergedBy      string    `json:"mergedBy,omitempty"`
 }
 
 // Message is one chat turn.
@@ -131,7 +150,9 @@ type data struct {
 	Documents    map[string][]*Document    `json:"documents"`
 	Requirements map[string][]*Requirement `json:"requirements"`
 	Deliverables map[string][]*Deliverable `json:"deliverables"`
-	Seq          int64                     `json:"seq"`
+	Decks        map[string][]*DeckRecord  `json:"decks,omitempty"`
+	Seq          int64                     `json:"seq"`            // before per-kind counters
+	Seqs         map[string]int64          `json:"seqs,omitempty"` // next number by kind (req, doc, ...)
 }
 
 // Service stores engagements under a directory.
@@ -143,6 +164,15 @@ type Service struct {
 	signer dsse.Signer
 	keys   dsse.Keyring
 	now    func() time.Time
+
+	// CustomerSignOff, when set, says who may give the customer's sign-off
+	// on a business requirement (e.g. the customer sponsors). Nil: anyone
+	// outside the engagement team.
+	CustomerSignOff func(login string) bool
+	// RepoKnown, when set, says whether a repository (owner/name) exists.
+	// A repository newly added to an engagement must be known, so that work
+	// applied to it later does not fail. Repositories already listed stay.
+	RepoKnown func(full string) bool
 }
 
 // Open loads (or creates) the store.
@@ -190,9 +220,21 @@ func (s *Service) record(kind, actor, eng string, d map[string]string) {
 	_, _ = s.audit.Append(journal.Entry{Kind: journal.Kind(kind), Time: s.now().UTC(), Detail: d})
 }
 
+// nextLocked returns the next id of a kind: req-0001, req-0002, ... Each
+// kind counts on its own, so requirement numbers do not skip when a document
+// or message is added in between. A store written before per-kind counters
+// continues after its old shared counter, so no id is ever reused.
 func (s *Service) nextLocked(prefix string) string {
-	s.d.Seq++
-	return fmt.Sprintf("%s-%04d", prefix, s.d.Seq)
+	if s.d.Seqs == nil {
+		s.d.Seqs = map[string]int64{}
+	}
+	n, ok := s.d.Seqs[prefix]
+	if !ok {
+		n = s.d.Seq
+	}
+	n++
+	s.d.Seqs[prefix] = n
+	return fmt.Sprintf("%s-%04d", prefix, n)
 }
 
 func digest(b []byte) string {
@@ -252,7 +294,21 @@ func (e *Engagement) validate() error {
 			return bad("team member " + m + " is not a valid login")
 		}
 	}
+	for _, m := range e.Sponsors {
+		if !loginRE.MatchString(m) {
+			return bad("customer sponsor " + m + " is not a valid login")
+		}
+		if slices.Contains(e.Team, m) {
+			return bad(m + " is on the delivery team, so they cannot also be the customer's sponsor")
+		}
+	}
 	return nil
+}
+
+// Invited reports whether the customer account login may see this
+// engagement: it is one of its sponsors, or this is the sample.
+func (e Engagement) Invited(login string) bool {
+	return e.Sample || slices.Contains(e.Sponsors, login)
 }
 
 // Create adds an engagement; by joins its team.
@@ -262,6 +318,8 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	if e.Stage == "" {
 		e.Stage = "discovery"
 	}
+	// Set by their own calls (SetBrand, SetLogo, RequestSignOff), never here.
+	e.Brand, e.SignOffRequestedAt, e.ScopeSignOff = nil, nil, nil
 	if e.ID == "" {
 		e.ID = Slug(e.Customer + " " + e.Name)
 	}
@@ -274,8 +332,11 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	if !slices.Contains(e.Team, by) {
 		e.Team = append([]string{by}, e.Team...)
 	}
-	e.Repos, e.Environments = nonNil(e.Repos), nonNil(e.Environments)
+	e.Repos, e.Environments, e.Sponsors = nonNil(e.Repos), nonNil(e.Environments), nonNil(e.Sponsors)
 	if err := e.validate(); err != nil {
+		return e, err
+	}
+	if err := s.checkRepos(nil, e.Repos); err != nil {
 		return e, err
 	}
 	e.CreatedBy, e.CreatedAt, e.UpdatedAt = by, s.now().UTC(), s.now().UTC()
@@ -285,6 +346,19 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	}
 	s.record("engagement.created", by, e.ID, map[string]string{"customer": e.Customer, "name": e.Name})
 	return e, nil
+}
+
+// checkRepos refuses repositories added since had that RepoKnown does not know.
+func (s *Service) checkRepos(had, next []string) error {
+	if s.RepoKnown == nil {
+		return nil
+	}
+	for _, r := range next {
+		if !slices.Contains(had, r) && !s.RepoKnown(r) {
+			return fmt.Errorf("%w: repository %s does not exist: create it under Repositories first", ErrInvalid, r)
+		}
+	}
+	return nil
 }
 
 func nonNil(v []string) []string {
@@ -305,20 +379,32 @@ func (s *Service) Update(id string, in Engagement, by string) (Engagement, error
 	next := *e
 	next.Name, next.Customer, next.Summary, next.Stage, next.GoLive = in.Name, in.Customer, in.Summary, in.Stage, in.GoLive
 	next.Repos, next.Environments, next.Team = nonNil(in.Repos), nonNil(in.Environments), nonNil(in.Team)
+	if in.Sponsors != nil { // a client that does not send sponsors keeps them
+		next.Sponsors = in.Sponsors
+	}
+	next.Sponsors = nonNil(next.Sponsors)
 	if err := next.validate(); err != nil {
+		return *e, err
+	}
+	if err := s.checkRepos(e.Repos, next.Repos); err != nil {
 		return *e, err
 	}
 	next.UpdatedAt = s.now().UTC()
 	changed := e.Stage != next.Stage
+	sponsorsChanged := !slices.Equal(nonNil(e.Sponsors), next.Sponsors)
 	*e = next
 	if err := s.saveLocked(); err != nil {
 		return *e, err
 	}
 	d := map[string]string{"stage": e.Stage}
-	if changed {
+	switch {
+	case changed:
 		s.record("engagement.stage_changed", by, id, d)
-	} else {
+	case !sponsorsChanged:
 		s.record("engagement.updated", by, id, d)
+	}
+	if sponsorsChanged {
+		s.record("engagement.sponsors_changed", by, id, map[string]string{"sponsors": strings.Join(e.Sponsors, ",")})
 	}
 	return *e, nil
 }
@@ -533,6 +619,12 @@ func (s *Service) UpdateRequirement(eid, id string, in Requirement, by string) (
 	if voided {
 		next.SignOff, next.Status = nil, "delivered"
 	}
+	// Delivering again after a rejection asks for a fresh decision; the
+	// rejection itself stays in the audit trail.
+	redelivered := !voided && r.SignOff != nil && r.SignOff.Decision == string(approval.Reject) && next.Status == "delivered" && r.Status != "delivered"
+	if redelivered {
+		next.SignOff = nil
+	}
 	next.UpdatedAt = s.now().UTC()
 	*r = next
 	if err := s.saveLocked(); err != nil {
@@ -541,6 +633,9 @@ func (s *Service) UpdateRequirement(eid, id string, in Requirement, by string) (
 	d := map[string]string{"requirement": id, "status": r.Status}
 	if voided {
 		d["signOff"] = "voided: wording changed"
+	}
+	if redelivered {
+		d["signOff"] = "cleared: delivered again after a rejection"
 	}
 	s.record("requirement.updated", by, eid, d)
 	return *r, nil
@@ -607,6 +702,15 @@ func (s *Service) SignOffRequirement(eid, id, by, decision, comment string) (Req
 	}
 	if r.Status != "delivered" && r.Status != "signed-off" {
 		return *r, fmt.Errorf("%w: only delivered requirements can be signed off (status is %s)", ErrState, r.Status)
+	}
+	if e := s.d.Engagements[eid]; by == r.CreatedBy || (e != nil && slices.Contains(e.Team, by)) {
+		return *r, fmt.Errorf("%w: %s is on the delivery team; the customer signs off requirements", ErrSelfSignOff, by)
+	}
+	if s.CustomerSignOff != nil && !s.CustomerSignOff(by) {
+		return *r, fmt.Errorf("%w: only the customer's sponsors can sign off requirements", ErrSelfSignOff)
+	}
+	if e := s.d.Engagements[eid]; s.CustomerSignOff != nil && (e == nil || !e.Invited(by)) {
+		return *r, fmt.Errorf("%w: %s is not a sponsor of this engagement; the delivery team invites the customer's sponsors on the overview", ErrSelfSignOff, by)
 	}
 	so, err := s.sign("requirement", id, eid, reqDigest(*r), by, decision, comment)
 	if err != nil {
@@ -686,6 +790,9 @@ func (s *Service) SignOffDeliverable(eid, id, by, decision, comment string) (Del
 	if d.Status != "draft" {
 		return *d, fmt.Errorf("%w: deliverable is %s", ErrState, d.Status)
 	}
+	if by == d.RequestedBy {
+		return *d, fmt.Errorf("%w: %s asked for this draft; another person signs it off", ErrSelfSignOff, by)
+	}
 	if decision == "approve" && len(d.Problems) > 0 {
 		return *d, fmt.Errorf("%w: fix the %d validation problem(s) before sign-off", ErrState, len(d.Problems))
 	}
@@ -730,6 +837,36 @@ func (s *Service) Apply(eid, id, by string, fn func(Deliverable) (branch, commit
 		return *d, err
 	}
 	s.record("deliverable.applied", by, eid, map[string]string{"deliverable": id, "branch": branch, "commit": commit})
+	return *d, nil
+}
+
+// Merge puts an applied deliverable on the repository's default branch, so
+// that it becomes a release. The signed content is checked once more first.
+func (s *Service) Merge(eid, id, by string, fn func(Deliverable) (commit string, err error)) (Deliverable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.dlvLocked(eid, id)
+	if err != nil {
+		return Deliverable{}, err
+	}
+	if d.Status != "applied" {
+		return *d, fmt.Errorf("%w: commit the signed-off draft for review first (status is %s)", ErrState, d.Status)
+	}
+	if digest([]byte(d.Content)) != d.Digest {
+		return *d, fmt.Errorf("%w: content changed after sign-off", ErrState)
+	}
+	if err := s.VerifySignOff(d.SignOff, "deliverable", id, eid, d.Digest); err != nil {
+		return *d, err
+	}
+	commit, err := fn(*d)
+	if err != nil {
+		return *d, err
+	}
+	d.Status, d.MergedCommit, d.MergedBy = "merged", commit, by
+	if err := s.saveLocked(); err != nil {
+		return *d, err
+	}
+	s.record("deliverable.merged", by, eid, map[string]string{"deliverable": id, "from": d.AppliedBranch, "commit": commit})
 	return *d, nil
 }
 

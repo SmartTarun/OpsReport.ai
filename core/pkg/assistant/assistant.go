@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 )
 
@@ -20,7 +21,11 @@ type Assistant struct {
 	Modules func(ctx context.Context) ([]modules.Module, error)
 	// SchemaURL is put at the top of drafted pipeline files.
 	SchemaURL string
-	Now       func() time.Time
+	// RepoHas reports whether repo's default branch has files ending in
+	// suffix in dir (nil: assume not), so drafts list the starter files
+	// their commit brings.
+	RepoHas func(ctx context.Context, repo, dir, suffix string) bool
+	Now     func() time.Time
 }
 
 func (a *Assistant) now() time.Time {
@@ -40,27 +45,41 @@ type Status struct {
 // Status reports whether a local model is answering.
 func (a *Assistant) Status(ctx context.Context) Status {
 	if a.LLM == nil {
-		return Status{Mode: "offline", Detail: "no local model configured; answers come from search and live data"}
+		return Status{Mode: "offline", Detail: "no model configured; answers come from search and live data"}
 	}
 	if err := a.LLM.Ready(ctx); err != nil {
-		return Status{Mode: "offline", Model: a.LLM.Name(), Detail: err.Error()}
+		return Status{Mode: "offline", Model: llm.ModelName(ctx, a.LLM), Detail: err.Error()}
 	}
-	return Status{Mode: "model", Model: a.LLM.Name(), Detail: "running locally through Ollama; no data leaves this machine"}
+	detail := "model is ready"
+	detail = llm.Description(ctx, a.LLM)
+	return Status{Mode: "model", Model: llm.ModelName(ctx, a.LLM), Detail: detail}
 }
 
 const systemPrompt = `You are the Oprelease engagement assistant for a Forward Deployed Engineer (FDE).
 You help deliver one customer engagement: you answer questions about the customer's documents, business requirements and the live delivery status.
 Rules:
 - Use plain business language a customer stakeholder understands (customer, engagement, business requirement, deliverable, go-live, sign-off, compliance evidence). Explain technical terms briefly.
-- Answer only from the CONTEXT below. If the context does not contain the answer, say so and suggest which document or requirement is missing.
+- Answer only from the CONTEXT below. If the context does not contain the answer, say "The documents do not state this" and suggest which document or requirement is missing. Never guess a figure, date, target or name.
+- Copy figures exactly as the CONTEXT writes them (for example "5 minutes", "12,500 USD").
 - Cite sources inline with their labels, for example [D1] for a document passage, [R2] for a requirement and [L1] for live delivery data.
 - Be concise: a short answer first, then up to five bullet points.
-- You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Oprelease. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
+- You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Ops-release.ai. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
 
 var (
 	draftPipelineRE = regexp.MustCompile(`(?i)\b(draft|generate|create|write|build|propose|make)\b.*\b(pipeline|\.?oprelease\.ya?ml|yaml)\b`)
 	draftPlanRE     = regexp.MustCompile(`(?i)\b(draft|generate|create|write|build|propose|make|prepare)\b.*\b(go-?live|cut-?over|release|launch|rollout)\s+plan\b`)
 )
+
+// WarmUp asks the model for one word so that it is loaded in memory before
+// the first real question. It does nothing without a model.
+func (a *Assistant) WarmUp(ctx context.Context) {
+	if a == nil || a.LLM == nil || a.Status(ctx).Mode != "model" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	_, _ = a.LLM.Chat(ctx, []ChatMessage{{Role: "user", Content: "Reply with OK."}})
+}
 
 // Intent classifies a question: "pipeline", "golive-plan" or "" (question).
 func Intent(q string) string {
@@ -75,10 +94,24 @@ func Intent(q string) string {
 
 // context is what one answer is grounded in.
 type grounding struct {
-	Hits  []engagements.Hit
+	Hits  []engagements.Hit // labelled D1, D2, ... by ground
 	Reqs  []engagements.Requirement
 	Facts []Fact
 }
+
+// sources is the list shown under an answer: every document passage and live
+// fact that was in the context, under the label the context gave it.
+func (g grounding) sources() []engagements.Hit {
+	out := append([]engagements.Hit(nil), g.Hits...)
+	for _, f := range g.Facts {
+		out = append(out, engagements.Hit{Chunk: engagements.Chunk{Kind: "live", Ref: f.ID, Title: f.Title, Text: f.Text}, Label: f.ID})
+	}
+	return out
+}
+
+// citeRE matches citation labels. They are numbered per answer, so labels in
+// earlier answers would point at the wrong sources if a model saw them again.
+var citeRE = regexp.MustCompile(`\s*\[[DRL]\d+(?:\s*,\s*[DRL]\d+)*\]`)
 
 func (g grounding) render(e engagements.Engagement) string {
 	var b strings.Builder
@@ -110,8 +143,8 @@ func (g grounding) render(e engagements.Engagement) string {
 	if len(g.Hits) == 0 {
 		b.WriteString("(no matching passages)\n")
 	}
-	for i, h := range g.Hits {
-		fmt.Fprintf(&b, "[D%d] %s:\n%s\n", i+1, h.Title, h.Text)
+	for _, h := range g.Hits {
+		fmt.Fprintf(&b, "[%s] %s:\n%s\n", h.Label, h.Title, h.Text)
 	}
 	b.WriteString("\nLIVE DELIVERY DATA:\n")
 	if len(g.Facts) == 0 {
@@ -124,7 +157,27 @@ func (g grounding) render(e engagements.Engagement) string {
 }
 
 func (a *Assistant) ground(e engagements.Engagement, q string) grounding {
-	return grounding{Hits: a.Eng.Search(e.ID, q, 6), Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
+	hits := a.Eng.Search(e.ID, q, 6)
+	// Few matches: add the opening passages of the documents, so a short
+	// statement of work is in view even when the question uses other words.
+	if len(hits) < 3 {
+		have := map[string]bool{}
+		for _, h := range hits {
+			have[fmt.Sprint(h.Ref, "/", h.N)] = true
+		}
+		for _, c := range a.Eng.Chunks(e.ID) {
+			if len(hits) >= 3 {
+				break
+			}
+			if c.Kind == "doc" && !have[fmt.Sprint(c.Ref, "/", c.N)] {
+				hits = append(hits, engagements.Hit{Chunk: c})
+			}
+		}
+	}
+	for i := range hits {
+		hits[i].Label = fmt.Sprintf("D%d", i+1)
+	}
+	return grounding{Hits: hits, Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
 }
 
 // Ask records the user's question and the assistant's answer. Requests to
@@ -163,21 +216,92 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 			Text: draftReply(d)})
 	}
 	g := a.ground(e, question)
-	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.Hits}
+	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.sources()}
+	why := "local model not running"
 	if st := a.Status(ctx); st.Mode == "model" {
 		msgs := []ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT:\n" + g.render(e)}}
 		for _, h := range history {
-			msgs = append(msgs, ChatMessage{Role: h.Role, Content: h.Text})
+			text := h.Text
+			if h.Role == "assistant" {
+				text = citeRE.ReplaceAllString(text, "")
+			}
+			msgs = append(msgs, ChatMessage{Role: h.Role, Content: text})
 		}
 		msgs = append(msgs, ChatMessage{Role: "user", Content: question})
 		text, err := a.LLM.Chat(ctx, msgs)
 		if err == nil && text != "" {
-			msg.Text, msg.Mode = text, a.LLM.Name()
+			// Every number in an answer must be in the context or the
+			// question. If not, ask once more; if the model still invents
+			// figures, say which ones plainly under the answer.
+			known := g.render(e) + "\n" + question
+			if bad := ungrounded(text, known); len(bad) > 0 {
+				retry := append(msgs, ChatMessage{Role: "assistant", Content: text},
+					ChatMessage{Role: "user", Content: "These figures are not in the CONTEXT: " + strings.Join(bad, ", ") +
+						". Answer again using only figures written in the CONTEXT, with the label of each source. If the CONTEXT does not give the figure, say that the documents do not state it."})
+				if t2, err := a.LLM.Chat(ctx, retry); err == nil && t2 != "" {
+					text = t2
+				}
+				if bad = ungrounded(text, known); len(bad) > 0 {
+					text += "\n\nCheck before relying on this: " + strings.Join(bad, ", ") + " is not written in the documents or the scope."
+				}
+			}
+			msg.Text, msg.Mode = text, llm.ModelName(ctx, a.LLM)
 			return a.Eng.AppendMessage(eid, msg)
 		}
+		if err != nil {
+			why = llm.ModelName(ctx, a.LLM) + " could not answer: " + strings.TrimPrefix(err.Error(), "llm: ")
+		}
 	}
-	msg.Text, msg.Mode = offlineAnswer(e, question, g), "offline"
+	msg.Text, msg.Mode = offlineAnswer(e, question, g, why), "offline"
 	return a.Eng.AppendMessage(eid, msg)
+}
+
+var (
+	numberRE   = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)
+	figureRE   = regexp.MustCompile(`(\d[\d,]*(?:\.\d+)?)(?:\s*(%|[A-Za-z]+))?`)
+	listMarkRE = regexp.MustCompile(`(?m)^\s*\d+[.)]\s`)
+	measureRE  = regexp.MustCompile(`^(%|minute|hour|day|week|month|year|second|m|h|ms|gb|tb|usd|eur|gbp|percent|region|az|zone|replica|node|instance)$`)
+)
+
+// ungrounded lists the figures in answer that appear nowhere in known (the
+// context and the question). Citation labels and list numbers are left out.
+// A one-digit figure counts only with its unit ("1 hour"), because single
+// digits appear everywhere in labels and dates.
+func ungrounded(answer, known string) []string {
+	norm := func(s string) string {
+		return strings.TrimSuffix(strings.ReplaceAll(strings.TrimRight(s, ","), ",", ""), ".0")
+	}
+	unit := func(u string) string { return strings.TrimSuffix(strings.ToLower(u), "s") }
+	have := map[string]bool{}
+	for _, n := range numberRE.FindAllString(known, -1) {
+		have[norm(n)] = true
+	}
+	pairs := map[string]bool{}
+	for _, m := range figureRE.FindAllStringSubmatch(known, -1) {
+		pairs[norm(m[1])+" "+unit(m[2])] = true
+	}
+	answer = listMarkRE.ReplaceAllString(citeRE.ReplaceAllString(answer, ""), "")
+	seen := map[string]bool{}
+	out := []string{}
+	for _, m := range figureRE.FindAllStringSubmatch(answer, -1) {
+		k, u := norm(m[1]), unit(m[2])
+		ok := pairs[k+" "+u]
+		if len(k) > 1 {
+			ok = ok || have[k]
+		} else if !measureRE.MatchString(u) {
+			ok = true // a bare digit, or a digit that is not a measure
+		}
+		show := strings.TrimRight(m[1], ",")
+		if measureRE.MatchString(u) {
+			show = strings.TrimSpace(strings.TrimRight(m[0], ","))
+		}
+		if ok || seen[show] {
+			continue
+		}
+		seen[show] = true
+		out = append(out, show)
+	}
+	return out
 }
 
 func draftReply(d engagements.Deliverable) string {
@@ -208,14 +332,14 @@ func clip(s string, n int) string {
 
 // offlineAnswer is a useful answer without a model: the best passages, the
 // matching requirements and the live delivery status.
-func offlineAnswer(e engagements.Engagement, q string, g grounding) string {
+func offlineAnswer(e engagements.Engagement, q string, g grounding, why string) string {
 	var b strings.Builder
-	b.WriteString("Here is what the engagement record says (local model not running, so this is a search answer):\n")
+	b.WriteString("Here is what the engagement record says (" + why + ", so this is a search answer):\n")
 	for i, h := range g.Hits {
 		if i == 3 {
 			break
 		}
-		fmt.Fprintf(&b, "\n• [D%d] %s: %s", i+1, h.Title, clip(h.Text, 260))
+		fmt.Fprintf(&b, "\n• [%s] %s: %s", h.Label, h.Title, clip(h.Text, 260))
 	}
 	if len(g.Hits) == 0 {
 		b.WriteString("\n• No document passage matches. Upload the SOW, requirements or meeting notes on the Documents tab.")

@@ -16,8 +16,10 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/approval"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
 
@@ -45,7 +47,7 @@ func PushToPipeline(eng *pipeline.Engine, repos *gitserver.Server) func(gitserve
 // and audit APIs and the console UI.
 func (o Options) registerConsole(mux *http.ServeMux) {
 	a := o.Auth
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 
 	sub, _ := fs.Sub(consoleFS, "console")
 	static := http.FileServer(http.FS(sub))
@@ -56,15 +58,34 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 		static.ServeHTTP(w, r)
 	})))
 
+	// People: display names, and for the delivery team the customer accounts
+	// it can invite as an engagement's sponsors.
+	api("GET /api/people", func(w http.ResponseWriter, r *http.Request) {
+		names := o.Roles.Names
+		if names == nil {
+			names = map[string]string{}
+		}
+		out := map[string]any{"names": names, "customers": []string{}}
+		if !o.Roles.Customer(login(r)) && o.Roles.Customers != nil {
+			out["customers"] = o.Roles.Customers
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 	api("GET /api/features", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
-			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil})
+		who := login(r)
+		writeJSON(w, http.StatusOK, map[string]bool{"customer": o.Roles.Customer(who), "admin": o.Roles.Admin(who), "lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
+			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil,
+			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil, "customerAccounts": len(o.Roles.Customers) > 0,
+			"rbac": o.Roles.RBAC != nil, "orgAdmin": o.Roles.RBAC != nil && o.Roles.RBAC.OrgAdmin(who),
+			"teamAdmin": o.Roles.RBAC != nil && len(o.Roles.RBAC.AdminOfTeams(who)) > 0,
+			"promote":   o.Roles.CanSomewhere(who, rbac.Promote), "approve": o.Roles.CanSomewhere(who, rbac.Approve),
+			"writeCode": o.Roles.CanSomewhere(who, rbac.WriteCode), "editEngagements": o.Roles.CanSomewhere(who, rbac.EditEngagement)})
 	})
 
 	if lc := o.Lifecycle; lc != nil {
 		api("GET /api/environments", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Config()) })
 		api("GET /api/overview", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Overview()) })
-		api("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Releases()) })
+		api("GET /api/releases", func(w http.ResponseWriter, r *http.Request) { writeRedacted(w, http.StatusOK, lc.Releases()) })
 		api("GET /api/releases/{id}", func(w http.ResponseWriter, r *http.Request) {
 			rel, ok := lc.Release(r.PathValue("id"))
 			if !ok {
@@ -72,7 +93,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 				return
 			}
 			deps := lc.Deployments(func(d lifecycle.Deployment) bool { return d.ReleaseID == rel.ID })
-			writeJSON(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
+			writeRedacted(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
 		})
 		api("POST /api/releases/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
@@ -88,7 +109,39 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
 		})
-		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Inbox(login(r))) })
+		// Roll an environment back to an earlier release that succeeded there.
+		// dryRun returns the plan only. A rollback is a new deployment: the
+		// environment's approvals and the pipeline's gates apply.
+		api("POST /api/environments/{env}/rollback", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Repo   string `json:"repo"`
+				To     string `json:"to"`
+				DryRun bool   `json:"dryRun"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			if in.Repo == "" {
+				writeJSON(w, http.StatusBadRequest, errBody("repo is required"))
+				return
+			}
+			if in.DryRun {
+				p, err := lc.PlanRollback(in.Repo, r.PathValue("env"), in.To)
+				if err != nil {
+					writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+					return
+				}
+				writeRedacted(w, http.StatusOK, map[string]any{"plan": p})
+				return
+			}
+			d, p, err := lc.Rollback(in.Repo, r.PathValue("env"), in.To, login(r))
+			if err != nil {
+				writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+				return
+			}
+			writeRedacted(w, http.StatusCreated, map[string]any{"plan": p, "deployment": d})
+		})
+		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, o.inbox(login(r))) })
 		api("POST /api/deployments/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Decision approval.Decision `json:"decision"`
@@ -124,17 +177,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, out)
 		})
 		api("GET /api/audit", func(w http.ResponseWriter, r *http.Request) {
-			es, err := lc.Audit()
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
-				return
-			}
-			verr := lc.VerifyAudit()
-			out := map[string]any{"entries": es, "verified": verr == nil}
-			if verr != nil {
-				out["error"] = verr.Error()
-			}
-			writeJSON(w, http.StatusOK, out)
+			writeJSON(w, http.StatusOK, o.auditView(login(r)))
 		})
 	}
 
@@ -238,6 +281,24 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 				return
 			}
 			writeJSON(w, http.StatusCreated, map[string]string{"sha": sha})
+		})
+		// New branch from a branch or a commit. Only creates: an existing
+		// branch is never moved (409), and an empty repository needs a first
+		// commit (409).
+		api("POST /api/repos/{owner}/{name}/branches", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Name string `json:"name"`
+				From string `json:"from"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			b, err := rp.CreateBranch(r.Context(), r.PathValue("owner"), r.PathValue("name"), strings.TrimSpace(in.Name), strings.TrimSpace(in.From), login(r))
+			if err != nil {
+				writeJSON(w, gitCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, http.StatusCreated, b)
 		})
 		api("GET /api/repos/{owner}/{name}/pushes", func(w http.ResponseWriter, r *http.Request) {
 			ps, err := rp.Pushes(r.Context(), r.PathValue("owner"), r.PathValue("name"), 100)
@@ -347,15 +408,16 @@ func login(r *http.Request) string {
 	return id.Login
 }
 
-func errBody(msg string) map[string]string { return map[string]string{"error": msg} }
+func errBody(msg string) map[string]string { return map[string]string{"error": userMessage(msg)} }
 
 func lifecycleCode(err error) int {
 	switch {
 	case errors.Is(err, lifecycle.ErrNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, lifecycle.ErrSelfApproval):
+	case errors.Is(err, lifecycle.ErrSelfApproval), errors.Is(err, lifecycle.ErrNotApprover):
 		return http.StatusForbidden
-	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition):
+	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition),
+		errors.Is(err, lifecycle.ErrNoRollback), errors.Is(err, lifecycle.ErrInProgress):
 		return http.StatusConflict
 	case errors.Is(err, lifecycle.ErrUnknownEnv), errors.Is(err, approval.ErrInvalid):
 		return http.StatusBadRequest
@@ -365,14 +427,112 @@ func lifecycleCode(err error) int {
 
 func gitCode(err error) int {
 	switch {
-	case errors.Is(err, gitserver.ErrNotFound):
+	case errors.Is(err, gitserver.ErrNotFound), errors.Is(err, gitserver.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, gitserver.ErrInvalidName), errors.Is(err, gitserver.ErrBadRef), errors.Is(err, gitserver.ErrEmptyCommit):
 		return http.StatusBadRequest
-	case errors.Is(err, gitserver.ErrStale):
+	case errors.Is(err, gitserver.ErrStale), errors.Is(err, gitserver.ErrBranchExists), errors.Is(err, gitserver.ErrEmptyRepo):
 		return http.StatusConflict
 	case errors.Is(err, gitserver.ErrTooLarge):
 		return http.StatusRequestEntityTooLarge
 	}
 	return http.StatusInternalServerError
+}
+
+// inbox is the approvals inbox of login. A customer account sees only the
+// deployments of repositories that deliver its engagements.
+func (o Options) inbox(who string) []lifecycle.InboxItem {
+	items := o.roleInbox(who, o.Lifecycle.Inbox(who))
+	if !o.Roles.Customer(who) {
+		return items
+	}
+	mine := o.customerRepos(who)
+	out := []lifecycle.InboxItem{}
+	for _, it := range items {
+		if mine[strings.TrimPrefix(it.Deployment.Repo, gitserver.SourcePrefix)] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// roleInbox marks approvals the person's role does not allow as not theirs
+// to decide, so the console shows no Approve button for them.
+func (o Options) roleInbox(who string, items []lifecycle.InboxItem) []lifecycle.InboxItem {
+	for i, it := range items {
+		d := it.Deployment
+		if it.CanDecide && !o.Roles.Can(who, rbac.Approve, rbac.Scope{Environment: d.Environment, Repo: strings.TrimPrefix(d.Repo, gitserver.SourcePrefix)}) {
+			items[i].CanDecide = false
+			items[i].Why = "your role (" + o.Roles.roleNames(who) + ") does not approve " + d.Environment
+		}
+	}
+	return items
+}
+
+// customerRepos are the repositories of the engagements a customer account
+// is invited to.
+func (o Options) customerRepos(who string) map[string]bool {
+	mine := map[string]bool{}
+	if o.Engagements == nil {
+		return mine
+	}
+	for _, e := range o.Engagements.List() {
+		if e.Invited(who) {
+			for _, r := range e.Repos {
+				mine[r] = true
+			}
+		}
+	}
+	return mine
+}
+
+// auditTrail is one hash-chained journal as the Audit trail page shows it.
+type auditTrail struct {
+	Entries  []journal.Entry `json:"entries"`
+	Verified bool            `json:"verified"`
+	Error    string          `json:"error,omitempty"`
+}
+
+// auditView is both audit journals: the engagement journal (scope,
+// documents, sign-offs) and the release journal (releases, approvals,
+// deployments). A customer account sees only the entries of its own
+// engagements.
+func (o Options) auditView(who string) map[string]any {
+	customer := o.Roles.Customer(who)
+	out := map[string]any{}
+	if es := o.Engagements; es != nil {
+		t := auditTrail{Entries: []journal.Entry{}}
+		all, err := es.Audit("")
+		if err != nil {
+			t.Error = err.Error()
+		}
+		for _, e := range all {
+			if customer {
+				g, ok := es.Get(e.Detail["engagement"])
+				if !ok || !g.Invited(who) {
+					continue
+				}
+			}
+			t.Entries = append(t.Entries, e)
+		}
+		if verr := es.VerifyAudit(); verr != nil {
+			t.Error = verr.Error()
+		}
+		t.Verified = t.Error == ""
+		out["engagements"] = t
+	}
+	if lc := o.Lifecycle; lc != nil && !customer {
+		t := auditTrail{Entries: []journal.Entry{}}
+		es, err := lc.Audit()
+		if err != nil {
+			t.Error = err.Error()
+		}
+		t.Entries = append(t.Entries, es...)
+		if verr := lc.VerifyAudit(); verr != nil {
+			t.Error = verr.Error()
+		}
+		t.Verified = t.Error == ""
+		out["releases"] = t
+	}
+	return out
 }

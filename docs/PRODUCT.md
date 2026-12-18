@@ -53,6 +53,7 @@ lock-recovery where state is touched) and screenshots.
 | 1e | **Pipeline as code: `.oprelease.yml`, module catalog, cost analysis, monitoring** | Community: file, schema, catalog, built-in price table, Prometheus thresholds; Enterprise: org-wide module governance and cost reports | One YAML file per repo drives the release; JSON Schema gives editor autocomplete; invalid files show problems with line numbers; workspaces apply in dependency order; per-environment variables; fmt/validate/script checks stop a release; catalog modules pinned by exact version are vendored and sealed in the bundle; every bundle carries a signed cost estimate and a budget gate that blocks over-budget changes (never rollbacks); Prometheus/OTel metric thresholds trigger automatic rollback; legacy oprelease.json still works |
 | 1f | **FDE workspace: engagements, business requirements, engagement assistant** | Community: engagements, documents, requirements, local-model assistant, evidence pack; Enterprise: customer portal for sign-off, org-wide knowledge | My day home (engagements by go-live, what waits on me); per-customer engagement with documents (pdf/docx/md/...) searchable, business requirements with priority/status/acceptance and a signed customer sign-off that is voided if the wording changes; assistant on a local Llama model (offline search answers without one) cites documents, requirements and live release/approval/policy/cost data; drafts a `.oprelease.yml` (validated against the schema and module catalog, traced to requirement ids) and a go-live plan; nothing is committed without a signed sign-off, and tampered drafts are refused; engagements, documents, requirements and deliverables are in the data layer with an engagement map; evidence pack re-verifies every signature and the audit chain |
 | 1g | **Editor shell** | Community | Activity bar (explorer, search, source control, pipeline), tabs, breadcrumbs, status bar with branch and problems, command palette (Ctrl+Shift+P) and quick open (Ctrl+P), search across files, commit from the source-control panel, live `.oprelease.yml` validation as editor markers |
+| 1h | **Coding agent and bring-your-own model** | Community | Agent panel in the editor: ask about the open file, inline completions, edits shown as a diff, generated pipeline files, Terraform tests and Terraform; nothing changes without a person: accept into working edits, or a signed proposal committed to a review branch; pick a local model or your own Claude, OpenAI, Azure OpenAI, Gemini, Bedrock or Mistral account, with keys encrypted at rest |
 | 2 | Variables and secrets per environment | Community (vault backends Enterprise) | Env-scoped values injected as TF_VAR_*; secrets encrypted at rest, never in bundles, logs or argv; bundle records only value digests |
 | 3 | Sites and fleet inventory | Community: sites; Enterprise: fleet waves, tenancy | Model customers/sites as environments with tags; promote a release across a wave of sites with a stop-on-failure policy |
 | 4 | Offline / air-gapped release bundles | Community | Export a signed bundle (plans, providers, policies) to a file, import and verify on a disconnected site, apply with the same lock and rollback guarantees |
@@ -67,6 +68,20 @@ Community (Apache-2.0); anything that governs many teams or tenants is
 Enterprise. Features never move from Community to Enterprise.
 
 ## Changelog
+
+### Slice 1h (unreleased)
+- `core/pkg/codeagent`: the coding agent (ask, complete, edit, generate) and signed proposals committed to `agent/<id>`; applying is idempotent and recovers after a crash. `core/pkg/llm`: eight providers on plain HTTP, encrypted key store, free connection test. Reference: `docs/AGENT.md`.
+- API: `/api/ai/providers`, `/api/ai/settings`, `/api/repos/{owner}/{name}/agent/...`. Console: Agent panel, diff review, inline completions, Settings > AI provider. Config: `OPRELEASE_SECRETS_KEY`.
+- Fixed: assistant answers and their source chips use the same labels, and live delivery data is listed as a source; Ollama gets a context window that fits the prompt instead of dropping its start.
+
+### Engagement dashboard (unreleased)
+- `core/pkg/engagements`: `Summary`, a read model of one engagement's stories (business requirements by status) and agreements (statements of work, customer sign-offs on stories and deliverables). Signatures are re-verified on every read, so a changed story shows as invalid.
+- A statement of work shows as "on file": Oprelease stores it but does not record its signature.
+- API: `GET /api/fde/dashboard` (also waiting approvals, and the estimated monthly cost of what is live next to the budget in that release's pipeline file). Console: Dashboard page.
+- Corner chat: the engagement assistant opens from the lower-left corner of every page, for the engagement on screen or one picked from a list. It shares its conversation with the Assistant tab.
+- Console pages use the full window width, and text scales up on screens from 1800 px.
+- Start page: `/` opens the console for signed-in users and a styled sign-in page otherwise; probes and runs moved to `/runs`.
+- Community edition: it covers the engagements on one server. Reporting across teams or tenants stays Enterprise.
 
 ### Slice 1f and 1g (unreleased)
 - `core/pkg/engagements`: engagements, documents (text extraction for pdf/docx/md/txt/csv/json/yaml/tf/...), BM25 search, business requirements with signed sign-off bound to their wording, deliverables (draft, signed off, applied with digest re-check), chat history, hash-chained audit and the evidence pack.

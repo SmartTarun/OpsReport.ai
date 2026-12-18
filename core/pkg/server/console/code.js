@@ -41,8 +41,19 @@ function workspace(full, ref) {
 }
 
 const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"], ["pipelines", "Pipelines", "▶"]];
-const SOON = [["Pull requests", "Slice 1c"], ["Security scans", "Slice 1c"], ["Review stats", "Slice 1c"]];
 
+// cleanWrites: what is committed. Files that did not use Windows line
+// endings keep Unix ones, and a new file does not start with a blank line.
+function cleanWrites(w) {
+  const out = {};
+  for (const [p, v] of w.edits) {
+    const orig = w.originals.get(p) || "";
+    let t = orig.includes("\r\n") ? v : v.replace(/\r\n/g, "\n");
+    if (!orig) t = t.replace(/^(\r?\n)+/, "");
+    out[p] = t;
+  }
+  return out;
+}
 async function viewCode(owner, name, query) {
   const q = new URLSearchParams(query || "");
   const view = q.get("view") || (q.get("commit") ? "commits" : "files");
@@ -54,13 +65,12 @@ async function viewCode(owner, name, query) {
   const side = h("aside", { class: "rnav" },
     h("div", { class: "rnav-title" }, h("span", { class: "mute small" }, repo.owner + " /"), h("b", {}, repo.name)),
     ...NAV.map(([k, label, icon]) => h("a", { href: link({ view: k }), class: view === k ? "on" : "" }, h("span", { class: "ico" }, icon), label)),
-    h("div", { class: "rnav-sep" }, "Coming next"),
-    ...SOON.map(([label, when_]) => h("span", { class: "soon", title: when_ }, label)));
+  );
   const body = h("section", { class: "rbody" });
   document.getElementById("main").className = "wide";
   document.getElementById("main").replaceChildren(h("div", { class: "rlayout" }, side, body));
+  if (!canCode(repo.fullName)) readOnly("codero", "Your role does not allow changes to this repository.");
 
-  if (repo.empty && view === "files") return emptyRepo(body, repo);
   if (view === "files") return filesView(body, repo, ref, info, q, link);
   if (view === "commits") return q.get("commit") ? commitView(body, repo, ref, q.get("commit"), q.get("file"), link) : commitsView(body, repo, ref, info, link);
   if (view === "pushes") return pushesView(body, repo, link);
@@ -69,20 +79,11 @@ async function viewCode(owner, name, query) {
   if (view === "pipelines") return pipelinesView(body, repo, ref, link);
 }
 
-function emptyRepo(body, repo) {
-  body.append(h("div", { class: "card" }, h("h1", {}, repo.fullName), h("p", { class: "sub" }, "Empty repository. Push to it, or create the first file in the browser."),
-    h("pre", {}, `git remote add oprelease ${repo.cloneUrl}\ngit push oprelease ${repo.defaultBranch}\n# username: ${me}, password: a personal access token`),
-    h("button", { class: "primary", onclick: async () => {
-      const path = "README.md";
-      try { await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: repo.defaultBranch, message: "Add README", writes: { [path]: `# ${repo.name}\n` } } });
-        toast("Created README.md"); route(); } catch (e) { toast(e.message); } } }, "Create README.md")));
-}
-
 // ---------- Files: explorer + editor ----------
 async function filesView(body, repo, ref, info, q, link) {
   const w = workspace(repo.fullName, ref);
   w.head = (info.branches.find((b) => b.name === ref) || {}).commit || "";
-  [w.files] = await Promise.all([api(`/api/repos/${repo.owner}/${repo.name}/files?ref=${encodeURIComponent(ref)}`), loadMonaco()]);
+  [w.files] = await Promise.all([repo.empty ? [] : api(`/api/repos/${repo.owner}/${repo.name}/files?ref=${encodeURIComponent(ref)}`), loadMonaco()]);
   const monaco = window.monaco;
   monaco.editor.setTheme("vs-dark");
 
@@ -126,9 +127,12 @@ async function filesView(body, repo, ref, info, q, link) {
       const text = w.edits.has(path) ? w.edits.get(path) : (await original(path));
       if (text == null) { toast("Binary file: not shown"); return; }
       model = monaco.editor.createModel(text, langOf(path), monaco.Uri.parse("repo:///" + path));
+      // Unix line endings unless the file already uses Windows ones (the
+      // editor would otherwise follow this PC's default).
+      if (!text.includes("\r\n")) model.setEOL(monaco.editor.EndOfLineSequence.LF);
       model.onDidChangeContent(() => {
         const v = model.getValue();
-        if (v === w.originals.get(path)) w.edits.delete(path); else w.edits.set(path, v);
+        if (v === w.originals.get(path) && w.files.includes(path)) w.edits.delete(path); else w.edits.set(path, v);
         renderTabs(); renderSide(); renderToolbar(); renderStatus();
         if (isPipeline(path)) { clearTimeout(model.vt); model.vt = setTimeout(() => validate(path, model), 400); }
       });
@@ -142,6 +146,15 @@ async function filesView(body, repo, ref, info, q, link) {
     history.replaceState(null, "", link({ view: "files", file: path }));
     renderTabs(); renderSide(); renderStatus();
     if (line) { w.editor.revealLineInCenter(line); w.editor.setPosition({ lineNumber: line, column: 1 }); }
+  }
+  // setText puts text into the working edits of path (creating the file if
+  // needed) as one undoable step.
+  async function setText(path, text) {
+    if (!w.files.includes(path) && !w.originals.has(path)) { w.originals.set(path, ""); w.edits.set(path, ""); }
+    w.deleted.delete(path);
+    await open(path);
+    const m = w.models.get(path);
+    m.pushStackElement(); m.pushEditOperations([], [{ range: m.getFullModelRange(), text }], () => null); m.pushStackElement();
   }
   const isPipeline = (p) => p === ".oprelease.yml" || p.endsWith("/.oprelease.yml") || p === ".oprelease.yaml";
   // Inline validation of the pipeline file against the server's schema and
@@ -190,6 +203,10 @@ async function filesView(body, repo, ref, info, q, link) {
       }
     };
     walk(tree(), "", 0);
+    if (!rows.length && !w.deleted.size) rows.push(h("div", { class: "trow mute", style: "white-space:normal" }, `Empty repository. Click + to add the first file, then commit it to ${ref}.`),
+      h("button", { class: "newfile", onclick: newFile }, "+ New file"),
+      h("div", { class: "trow mute small", style: "white-space:normal" }, "Or push with git:"),
+      h("div", { class: "trow small", style: "white-space:normal;word-break:break-all" }, h("code", {}, `git push ${repo.cloneUrl} ${ref}`)));
     const del = [...w.deleted].map((f) => h("div", { class: "trow file del", style: "padding-left:20px", title: f }, h("span", { class: "fico" }, "●"), f, h("span", { class: "flag" }, "D")));
     explorer.replaceChildren(
       h("div", { class: "exhead" }, h("span", {}, "EXPLORER · " + repo.name.toUpperCase()),
@@ -206,7 +223,7 @@ async function filesView(body, repo, ref, info, q, link) {
       if (w.files.includes(p) && !w.deleted.has(p)) return open(p);
       w.originals.set(p, ""); w.edits.set(p, ""); w.deleted.delete(p);
       p.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, "");
-      open(p);
+      open(p).then(renderToolbar);
     } });
     explorer.insertBefore(input, explorer.children[1]); input.focus();
   }
@@ -225,7 +242,8 @@ async function filesView(body, repo, ref, info, q, link) {
     crumbs.replaceChildren(...(w.active ? [repo.name, ...w.active.split("/")] : [repo.name]).flatMap((c, i, a) => [h("span", { class: i === a.length - 1 ? "on" : "" }, c), i < a.length - 1 ? h("span", { class: "sep" }, "›") : null]).filter(Boolean));
   }
   // ---------- activity bar and side panels ----------
-  const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"]];
+  const ACT = [["explorer", "⧉", "Explorer (files)"], ["search", "⌕", "Search in files (Ctrl+Shift+F)"], ["scm", "⑂", "Source control: review and commit"], ["pipeline", "▶", "Pipeline file checks"],
+    ...(features.agent ? [["agent", "✦", "Coding agent"]] : [])];
   function showSide(k) { w.side = k; renderSide(true); if (k === "search") explorer.querySelector("input")?.focus(); }
   function renderActivity() {
     const n = w.dirtyCount();
@@ -237,6 +255,8 @@ async function filesView(body, repo, ref, info, q, link) {
   // panel keeps its input and results, and never takes focus from the editor.
   function renderSide(opening) {
     renderActivity();
+    explorer.classList.toggle("agentside", w.side === "agent" && !!agent);
+    if (w.side === "agent" && agent) return opening || explorer.dataset.panel !== "agent" ? agent.render() : agent.sync();
     if (w.side === "search") return opening || explorer.dataset.panel !== "search" ? renderSearch() : undefined;
     if (w.side === "scm") return renderSCM();
     if (w.side === "pipeline") return renderPipelinePanel();
@@ -278,8 +298,8 @@ async function filesView(body, repo, ref, info, q, link) {
     const commit = async () => {
       if (!msg.value.trim()) return toast("Write a commit message");
       try {
-        const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: Object.fromEntries(w.edits), deletes: [...w.deleted] } });
-        toast(`Committed ${short(r.sha, 8)}. A release was started.`); w.dispose(); ws = null; route();
+        const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes: cleanWrites(w), deletes: [...w.deleted] } });
+        toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`); w.dispose(); ws = null; route();
       } catch (e) { toast(e.message); }
     };
     fill(explorer, h("div", { class: "exhead" }, h("span", {}, "SOURCE CONTROL")),
@@ -327,6 +347,7 @@ async function filesView(body, repo, ref, info, q, link) {
       ["New file", () => { showSide("explorer"); newFile(); }], ["Create .oprelease.yml", tmpl], ["Pipeline: check .oprelease.yml", () => showSide("pipeline")],
       ["Show problems", () => { renderProblems(); problemsEl.style.display = ""; }], ["Toggle minimap", () => w.editor.updateOptions({ minimap: { enabled: !w.editor.getOption(monaco.editor.EditorOption.minimap).enabled } })],
       ["Format document", () => w.editor.getAction("editor.action.formatDocument")?.run()], ["Find and replace", () => w.editor.getAction("editor.action.startFindReplaceAction")?.run()],
+      ...(agent ? agent.commands : []),
       ...info.branches.filter((b) => b.name !== ref).map((b) => [`Switch branch: ${b.name}`, () => { if (w.dirtyCount()) return toast("Commit or discard first"); location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" }); }]),
       ["Open pipeline view", () => (location.hash = link({ view: "pipelines" }))], ["Open commits", () => (location.hash = link({ view: "commits" }))],
     ];
@@ -357,7 +378,7 @@ async function filesView(body, repo, ref, info, q, link) {
     const n = w.dirtyCount();
     const sel = h("select", { disabled: n > 0, title: n ? "Commit or discard your changes before switching branch" : "Switch branch",
       onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view: "files" })) },
-      ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+      ...branchList(info, ref).map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
     toolbar.replaceChildren(...[sel, h("span", { class: "mute small grow" }, "Clone ", h("code", {}, repo.cloneUrl)),
       n ? h("button", { onclick: discard }, "Discard") : null,
       h("button", { class: "primary", disabled: !n, onclick: () => commitPanel(body, repo, ref, w, () => route()) }, n ? `Commit ${n} change${n > 1 ? "s" : ""}` : "No changes")].filter(Boolean));
@@ -373,9 +394,10 @@ async function filesView(body, repo, ref, info, q, link) {
     status.replaceChildren(...[h("span", { class: "sbtn", onclick: () => palette(">", "Switch branch") }, "⑂ " + ref + (w.dirtyCount() ? "*" : "")), h("span", {}, short(w.head, 8)),
       h("span", { class: "sbtn", title: "Problems", onclick: () => { renderProblems(); problemsEl.style.display = problemsEl.style.display ? "" : "none"; } }, `✕ ${np}`),
       h("span", { class: "grow" }, w.dirtyCount() ? `${w.dirtyCount()} pending change(s)` : ""),
-      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Oprelease pipeline" : m.getLanguageId()) : null,
-      h("span", { class: "sbrand" }, "◆ Oprelease")].filter(Boolean));
+      m ? h("span", {}, `Ln ${pos ? pos.lineNumber : 1}, Col ${pos ? pos.column : 1}`) : null, m ? h("span", {}, "Spaces: 2") : null, m ? h("span", {}, m.getLanguageId() === "yaml" && isPipeline(w.active) ? "Ops-release.ai pipeline" : m.getLanguageId()) : null,
+      h("span", { class: "sbrand" }, "◆ Ops-release.ai")].filter(Boolean));
   }
+  const agent = features.agent ? codeAgent({ repo, ref, w, panel: explorer, original, setText, show: () => showSide("agent") }) : null;
   renderToolbar(); renderSide(); renderTabs(); renderStatus();
   const want = q.get("file") || (w.active && (w.files.includes(w.active) || w.edits.has(w.active)) ? w.active : w.files.find((f) => /readme/i.test(f)) || w.files[0]);
   if (want) { want.split("/").slice(0, -1).reduce((acc, d) => { const x = acc ? acc + "/" + d : d; w.expanded.add(x); return x; }, ""); await open(want); }
@@ -397,10 +419,10 @@ function commitPanel(body, repo, ref, w, done) {
   const list = h("div", { class: "chglist" }, ...changes.map(([p, k]) => h("div", { class: "chg", "data-p": p, onclick: () => show(p, k) }, h("span", { class: "flag " + k }, k), p)));
   const submit = async () => {
     if (!msg.value.trim()) return toast("Write a commit message");
-    const writes = Object.fromEntries(w.edits);
+    const writes = cleanWrites(w);
     try {
       const r = await api(`/api/repos/${repo.owner}/${repo.name}/commits`, { method: "POST", body: { branch: ref, parent: w.head, message: msg.value, writes, deletes: [...w.deleted] } });
-      toast(`Committed ${short(r.sha, 8)}. A release was started.`);
+      toast(`Committed ${short(r.sha, 8)}. A release starts if the repo has a pipeline file (.oprelease.yml).`);
       overlay.remove(); diff && diff.dispose(); w.dispose(); ws = null; done();
     } catch (e) { toast(e.message); }
   };
@@ -468,14 +490,39 @@ async function pushesView(body, repo, link) {
       : h("div", { class: "empty" }, "No pushes yet.")));
 }
 
+// branchList is the branches to offer; an empty repository has none yet,
+// but its default branch is where the first commit goes.
+function branchList(info, ref) { return info.branches.length ? info.branches : [{ name: ref }]; }
+
 function branchSelect(repo, ref, info, view) {
   return h("select", { onchange: (e) => (location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: e.target.value, view })) },
-    ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
+    ...branchList(info, ref).map((b) => h("option", { value: b.name, selected: b.name === ref }, "⑂ " + b.name)));
 }
 
 async function branchesView(body, repo, info, link) {
+  if (!info.branches.length) {
+    return body.append(h("div", { class: "card" }, h("h1", {}, "Branches"),
+      h("p", { class: "sub" }, `This repository is empty. A branch starts from a commit, so add a first file to ${repo.defaultBranch} before creating a branch.`),
+      h("a", { class: "btn primary", href: link({ view: "files" }) }, "+ Add the first file")));
+  }
   const cs = await Promise.all(info.branches.map((b) => api(`/api/repos/${repo.owner}/${repo.name}/commits/${b.commit}`)));
+  const name = h("input", { class: "brname", placeholder: "feature/my-change", "aria-label": "New branch name" });
+  const from = h("select", { "aria-label": "Create from" }, ...info.branches.map((b) => h("option", { value: b.name, selected: b.name === info.ref }, "from ⑂ " + b.name)),
+    h("option", { value: "" }, "from a commit…"));
+  const sha = h("input", { class: "brname mono", placeholder: "full commit SHA", style: "display:none", "aria-label": "Commit SHA" });
+  from.addEventListener("change", () => { sha.style.display = from.value ? "none" : ""; });
+  const create = async (e) => {
+    e.preventDefault();
+    const n = name.value.trim(), src = from.value || sha.value.trim();
+    if (!n) return toast("Name the branch");
+    try {
+      const b = await api(`/api/repos/${repo.owner}/${repo.name}/branches`, { method: "POST", body: { name: n, from: src } });
+      toast(`Created ${b.name} at ${short(b.commit, 8)}`);
+      location.hash = `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "files" });
+    } catch (err) { toast(err.message); }
+  };
   body.append(h("div", { class: "card" }, h("h1", {}, "Branches"), h("p", { class: "sub" }, `${repo.defaultBranch} is the default branch. Pushes to release branches start releases.`),
+    h("form", { class: "row newbranch", onsubmit: create }, name, from, sha, h("button", { class: "primary", type: "submit" }, "New branch")),
     h("table", {}, h("tr", {}, ...["Branch", "Last commit", "Author", "Updated", ""].map((t) => h("th", {}, t))),
       ...info.branches.map((b, i) => h("tr", {}, h("td", {}, h("b", {}, b.name), b.name === repo.defaultBranch ? [" ", h("span", { class: "chip" }, "default")] : null),
         h("td", {}, h("a", { href: `#/repos/${repo.fullName}?` + new URLSearchParams({ ref: b.name, view: "commits", commit: b.commit }), class: "mono" }, short(b.commit, 8)), " ", cs[i].subject),
