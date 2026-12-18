@@ -290,7 +290,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
+	for p, want := range map[string]string{"/console/": "Ops-release.ai console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {

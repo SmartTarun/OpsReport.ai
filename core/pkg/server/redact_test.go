@@ -37,3 +37,9 @@ func TestUserMessage(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestUserMessage_DropsInvalidPrefix(t *testing.T) {
+	if got := userMessage("engagements: invalid: repository a/b does not exist"); got != "Repository a/b does not exist" {
+		t.Fatalf("got %q", got)
+	}
+}
