@@ -41,6 +41,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
@@ -168,6 +169,7 @@ func run() error {
 		logger.Print("OPRELEASE_SESSION_KEY not set (>= 32 chars): using a random key, sessions end on restart")
 	}
 	baseURL := strings.TrimRight(env("OPRELEASE_BASE_URL", "http://localhost:8080"), "/")
+	ssoName := ""
 	auth := &webauth.Authenticator{
 		OAuth: github.OAuth{ClientID: env("GITHUB_CLIENT_ID", ""), ClientSecret: clientSecret,
 			BaseURL: env("GITHUB_BASE_URL", github.DefaultBaseURL), APIURL: apiURL},
@@ -176,7 +178,24 @@ func run() error {
 		SessionKey:    []byte(sessionKey),
 		SecureCookies: strings.HasPrefix(baseURL, "https://"),
 	}
-	if len(auth.AllowedLogins) == 0 {
+	// Single sign-on with the customer's identity provider (Entra ID, Okta,
+	// Google, Keycloak, ...). GitHub sign-in stays available when set up.
+	if iss := env("OPRELEASE_OIDC_ISSUER", ""); iss != "" {
+		oidcSecret, err := secret("OPRELEASE_OIDC_CLIENT_SECRET")
+		if err != nil {
+			return err
+		}
+		auth.OIDC = &webauth.OIDC{Issuer: iss, ClientID: env("OPRELEASE_OIDC_CLIENT_ID", ""), ClientSecret: oidcSecret,
+			RedirectURL: baseURL + "/auth/oidc/callback", Scopes: strings.Fields(env("OPRELEASE_OIDC_SCOPES", "openid profile email")),
+			LoginClaim: env("OPRELEASE_OIDC_LOGIN_CLAIM", "preferred_username"), GroupsClaim: env("OPRELEASE_OIDC_GROUPS_CLAIM", "groups"),
+			AllowedGroups: splitList(env("OPRELEASE_OIDC_ALLOWED_GROUPS", "")), AllowAll: env("OPRELEASE_OIDC_ALLOW_ALL", "false") == "true"}
+		if auth.OIDC.ClientID == "" {
+			return errors.New("OPRELEASE_OIDC_ISSUER is set but OPRELEASE_OIDC_CLIENT_ID is not")
+		}
+		ssoName = env("OPRELEASE_OIDC_NAME", "")
+		logger.Printf("single sign-on: %s", iss)
+	}
+	if len(auth.AllowedLogins) == 0 && auth.OIDC == nil {
 		logger.Print("OPRELEASE_ALLOWED_LOGINS is empty: nobody can sign in")
 	}
 
@@ -311,12 +330,37 @@ func run() error {
 	// Roles: customer sponsors only read, ask and sign off; admins change
 	// server-wide settings. Everyone else allowed in is the delivery team.
 	opts.Roles = server.Roles{Customers: splitList(env("OPRELEASE_CUSTOMERS", "")), Admins: splitList(env("OPRELEASE_ADMINS", "")), Names: server.ParseNames(env("OPRELEASE_PEOPLE", ""))}
+	// Role-based access: roles, FDE teams and scoped assignments, managed on
+	// the Admin pages and kept in the data folder. The settings above (and
+	// OPRELEASE_APPROVERS, OPRELEASE_GROUP_ROLES) seed it on start.
+	roles, err := rbac.Open(filepath.Join(dataDir, "rbac"))
+	if err != nil {
+		return err
+	}
+	switch d := env("OPRELEASE_DEFAULT_ROLE", string(rbac.DeliveryLead)); d {
+	case "none", "":
+	default:
+		if _, ok := rbac.Info(rbac.Role(d)); !ok {
+			return fmt.Errorf("OPRELEASE_DEFAULT_ROLE: unknown role %q", d)
+		}
+		roles.Default = rbac.Role(d)
+	}
+	roleSeed, err := roleSeeds(opts.Roles.Admins, opts.Roles.Customers, env("OPRELEASE_APPROVERS", ""), env("OPRELEASE_GROUP_ROLES", ""))
+	if err != nil {
+		return err
+	}
+	if err := roles.Seed(roleSeed); err != nil {
+		return err
+	}
+	opts.Roles.RBAC = roles
+	opts.SSOName = ssoName
+	auth.Known = func(login string) bool { return hasBinding(roles, login) }
 	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
 		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
 		if err != nil {
 			return err
 		}
-		if len(opts.Roles.Customers) > 0 {
+		if len(opts.Roles.Customers) > 0 || hasRole(roles, rbac.Customer) {
 			es.CustomerSignOff = opts.Roles.Customer
 		}
 		if opts.Repos != nil && tokens == nil {
@@ -391,4 +435,56 @@ func applyApprovers(cfg *lifecycle.Config, spec string) error {
 		cfg.Environments[i].Approvers = splitList(list)
 	}
 	return cfg.Validate()
+}
+
+// roleSeeds turns the role settings into bindings: OPRELEASE_ADMINS,
+// OPRELEASE_CUSTOMERS, OPRELEASE_APPROVERS ("qa=a,b;prod=c") and
+// OPRELEASE_GROUP_ROLES ("platform-admins=admin;change-board=approver@prod").
+func roleSeeds(admins, customers []string, approvers, groupRoles string) ([]rbac.Binding, error) {
+	var out []rbac.Binding
+	for _, a := range admins {
+		out = append(out, rbac.Binding{Subject: a, Role: rbac.Admin})
+	}
+	for _, c := range customers {
+		out = append(out, rbac.Binding{Subject: c, Role: rbac.Customer})
+	}
+	for _, part := range strings.Split(approvers, ";") {
+		envName, list, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		for _, l := range splitList(list) {
+			out = append(out, rbac.Binding{Subject: l, Role: rbac.Approver, Environment: strings.TrimSpace(envName)})
+		}
+	}
+	for _, part := range strings.Split(groupRoles, ";") {
+		g, role, ok := strings.Cut(part, "=")
+		if g, role = strings.TrimSpace(g), strings.TrimSpace(role); !ok || g == "" {
+			continue
+		}
+		role, envName, _ := strings.Cut(role, "@")
+		if _, known := rbac.Info(rbac.Role(role)); !known {
+			return nil, fmt.Errorf("OPRELEASE_GROUP_ROLES: unknown role %q", role)
+		}
+		out = append(out, rbac.Binding{Subject: rbac.GroupPrefix + g, Role: rbac.Role(role), Environment: envName})
+	}
+	return out, nil
+}
+
+func hasBinding(st *rbac.Store, login string) bool {
+	for _, b := range st.Bindings() {
+		if b.Subject == login {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRole(st *rbac.Store, r rbac.Role) bool {
+	for _, b := range st.Bindings() {
+		if b.Role == r {
+			return true
+		}
+	}
+	return false
 }

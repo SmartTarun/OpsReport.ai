@@ -234,9 +234,9 @@ const routes = [
 // tabs at the top of each page.
 const SECTIONS = [
   ["Home", ["home"]], ["Engagements", ["engagements", "dashboard"]], ["Code", ["repos", "modules"]],
-  ["Releases", ["environments", "releases", "runs"]], ["Approvals", ["approvals"]], ["Admin", ["settings", "audit", "explorer"]],
+  ["Releases", ["environments", "releases", "runs"]], ["Approvals", ["approvals"]], ["Admin", ["settings", "teams", "audit", "explorer"]],
 ];
-const pageOK = (k) => routes.some((r) => r[0] === k) && (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k));
+const pageOK = (k) => routes.some((r) => r[0] === k) && (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k)) && (k !== "teams" || features.rbac);
 const sectionOf = (k) => SECTIONS.find(([, pages]) => pages.includes(k));
 const routeLabel = (k) => (routes.find((r) => r[0] === k) || [k, k])[1];
 // Built-in repositories are stored as hosted:owner/name; people see owner/name.
@@ -281,6 +281,7 @@ async function route() {
     else if (top === "engagements" && parts[1]) await viewEngagement(decodeURIComponent(parts[1]), parts[2]);
     else if (top === "engagements") await viewEngagements(query);
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
+    else if (top === "teams" && parts[1]) await viewTeams(decodeURIComponent(parts[1]));
     else if (top === "explorer") await viewExplorer(query);
     else if (top === "modules") await viewModules(query);
     else if (routes.some((r) => r[0] === top)) await routes.find((r) => r[0] === top)[2]();

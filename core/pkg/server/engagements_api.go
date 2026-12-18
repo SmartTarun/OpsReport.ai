@@ -148,6 +148,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
+		o.placeNewEngagement(login(r), e.ID, r.URL.Query().Get("team"))
 		o.reindex()
 		writeJSON(w, http.StatusCreated, e)
 	})
@@ -159,6 +160,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
+		o.placeNewEngagement(login(r), e.ID, r.URL.Query().Get("team"))
 		o.reindex()
 		writeJSON(w, http.StatusCreated, e)
 	})

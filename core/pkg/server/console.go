@@ -19,6 +19,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
 
@@ -74,7 +75,11 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 		who := login(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"customer": o.Roles.Customer(who), "admin": o.Roles.Admin(who), "lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
 			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil,
-			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil, "customerAccounts": len(o.Roles.Customers) > 0})
+			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil, "customerAccounts": len(o.Roles.Customers) > 0,
+			"rbac": o.Roles.RBAC != nil, "orgAdmin": o.Roles.RBAC != nil && o.Roles.RBAC.OrgAdmin(who),
+			"teamAdmin": o.Roles.RBAC != nil && len(o.Roles.RBAC.AdminOfTeams(who)) > 0,
+			"promote":   o.Roles.CanSomewhere(who, rbac.Promote), "approve": o.Roles.CanSomewhere(who, rbac.Approve),
+			"writeCode": o.Roles.CanSomewhere(who, rbac.WriteCode), "editEngagements": o.Roles.CanSomewhere(who, rbac.EditEngagement)})
 	})
 
 	if lc := o.Lifecycle; lc != nil {
