@@ -93,7 +93,7 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("POST /webhooks/github", o.webhook)
 	mux.Handle("GET /api/me", a.Require(http.HandlerFunc(a.Me)))
 	mux.Handle("GET /api/runs", a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, o.Engine.Store().List())
+		writeRedacted(w, http.StatusOK, o.Engine.Store().List())
 	})))
 	mux.Handle("GET /api/runs/{id}", a.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, ok := o.Engine.Store().Get(r.PathValue("id"))
@@ -101,7 +101,7 @@ func Handler(o Options) http.Handler {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such run"})
 			return
 		}
-		writeJSON(w, http.StatusOK, run)
+		writeRedacted(w, http.StatusOK, run)
 	})))
 	mux.Handle("GET /api/health", a.Require(http.HandlerFunc(o.health)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })

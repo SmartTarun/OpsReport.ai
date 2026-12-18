@@ -36,8 +36,8 @@ const SourcePrefix = "hosted:"
 
 var (
 	ErrInvalidName = errors.New("gitserver: invalid repository name")
-	ErrNotFound    = errors.New("gitserver: repository not found")
-	ErrBadRef      = errors.New("gitserver: invalid ref or path")
+	ErrNotFound    = errors.New("gitserver: that repository does not exist")
+	ErrBadRef      = errors.New("gitserver: that branch name or file path is not valid (use letters, digits, -, _, . and /)")
 	// ErrFileNotFound: the ref exists but has no file at that path.
 	ErrFileNotFound = errors.New("gitserver: no such file on that branch or commit")
 )

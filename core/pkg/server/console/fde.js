@@ -252,8 +252,18 @@ async function tabAssistant(body, e) {
 
 async function tabDeliverables(body, e) {
   const list = await api(`/api/engagements/${e.id}/deliverables`);
-  const draft = async (kind) => {
-    try { await api(`/api/engagements/${e.id}/deliverables`, { method: "POST", body: { kind } }); toast("Draft created"); route(); } catch (err) { toast(err.message); }
+  // Drafting asks the model and can take a while: show it, and block a
+  // second click from making a duplicate draft.
+  let drafting = false;
+  const draft = async (kind, ev) => {
+    if (drafting) return;
+    drafting = true;
+    const btns = [...ev.target.parentNode.querySelectorAll("button")], label = ev.target.textContent;
+    btns.forEach((b) => { b.disabled = true; });
+    ev.target.textContent = "Drafting… this can take up to a minute";
+    try { await api(`/api/engagements/${e.id}/deliverables`, { method: "POST", body: { kind } }); toast("Draft created"); route(); }
+    catch (err) { toast(err.message); btns.forEach((b) => { b.disabled = false; }); ev.target.textContent = label; }
+    finally { drafting = false; }
   };
   const act = async (d, what, decision) => {
     try {
@@ -264,7 +274,7 @@ async function tabDeliverables(body, e) {
   };
   const repo = d => d.repo || (e.repos || [])[0];
   body.append(h("div", { class: "card row" }, h("b", { class: "grow" }, "Draft from the business requirements"),
-    h("button", { onclick: () => draft("pipeline") }, "Draft pipeline (.oprelease.yml)"), h("button", { onclick: () => draft("golive-plan") }, "Draft go-live plan")),
+    h("button", { onclick: (ev) => draft("pipeline", ev) }, "Draft pipeline (.oprelease.yml)"), h("button", { onclick: (ev) => draft("golive-plan", ev) }, "Draft go-live plan")),
   ...(list.length ? list.map((d) => h("div", { class: "card" },
     h("div", { class: "row" }, h("b", { class: "grow" }, d.title), h("span", { class: "chip " + ({ draft: "queued", "signed-off": "succeeded", applied: "succeeded", rejected: "failed" }[d.status] || "") }, d.status)),
     h("div", { class: "small mute" }, `${d.kind === "pipeline" ? "Pipeline file" : "Go-live plan"} · drafted by ${d.generatedBy === "rules" ? "rules (no model)" : d.generatedBy} for ${d.requestedBy} · ${when(d.createdAt)}`,
