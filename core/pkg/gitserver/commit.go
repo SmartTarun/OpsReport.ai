@@ -76,7 +76,7 @@ func (s *Server) Commit(ctx context.Context, req CommitRequest) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if !validRef(req.Branch) || strings.Contains(req.Branch, "//") || strings.HasSuffix(req.Branch, "/") || strings.HasSuffix(req.Branch, ".lock") {
+	if !validBranch(req.Branch) {
 		return "", ErrBadRef
 	}
 	msg := strings.TrimSpace(req.Message)

@@ -1,0 +1,28 @@
+/* Coding agent: side panel, diff review and the AI provider page. */
+.explorer.agentside{width:360px;display:flex;flex-direction:column;overflow:hidden}
+.agtabs{display:flex;gap:2px;padding:0 8px;border-bottom:1px solid #333;flex:none}
+.agtabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:#a9a9a9;padding:6px 8px}
+.agtabs button.on{color:#fff;border-bottom-color:#8ea6ff}
+.agbody{flex:1;min-height:0;display:flex;flex-direction:column}
+.agstat{padding:8px 10px;font-size:12px;color:#bbb;border-bottom:1px solid #333;flex:none;overflow-wrap:anywhere}
+.agstat b{color:#fff}.agstat a{color:#8ea6ff}
+.agdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#d29922;margin-right:6px}.agdot.model{background:#3fb950}
+.aglog{flex:1;min-height:0;overflow:auto;padding:8px 10px;display:flex;flex-direction:column;gap:10px}
+.agmsg{overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45}
+.agmsg.me{align-self:flex-end;max-width:90%;background:#2f3f7d;color:#fff;border-radius:10px;padding:6px 10px}
+.agmsg.err{color:#f48771}.agmsg .by{display:block;font-size:11px;color:#8b8b8b;margin-bottom:2px}
+.agmsg pre{white-space:pre;margin:6px 0;max-height:300px}.agmsg code{color:#9cdcfe}
+.agacts{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px;border-top:1px solid #333;flex:none}
+.agacts button{background:#37373d;color:#ddd;border-color:#4a4a50;font-size:12px;padding:4px 9px}.agacts button:hover{border-color:#8ea6ff}
+.agask{display:flex;gap:6px;padding:8px 10px 10px;flex:none}
+.agask textarea{flex:1;min-width:0;background:#3c3c3c;color:#fff;border-color:#555;resize:none}
+.agprop{border:1px solid #3c3c3c;border-radius:8px;padding:8px 10px;overflow-wrap:anywhere}
+.agprop .row{gap:6px;margin-top:6px}.agprop a{color:#8ea6ff}.agprop button{font-size:12px;padding:4px 9px}
+.agpanel textarea{width:100%;resize:vertical}.agpanel .problem{font-size:13px}
+.agend{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.aiform{display:grid;gap:12px;max-width:640px}.aiform label{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.aiform input,.aiform select{width:100%}
+.ainote{background:#eef2ff;border-radius:8px;padding:10px 12px;font-size:13px}.ainote.local{background:var(--okbg)}
+.airesult{min-height:20px;font-size:13px;overflow-wrap:anywhere}.airesult.ok{color:var(--ok)}.airesult.bad{color:var(--bad)}
+@media(max-width:800px){.explorer.agentside{width:min(300px,70vw)}}
+.agpanel .chg .flag{margin-left:0}

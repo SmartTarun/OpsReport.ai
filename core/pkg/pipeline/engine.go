@@ -220,6 +220,8 @@ func (e *Engine) submit(deliveryID string, ev github.PushEvent, src string) (Run
 		r.Status, r.Reason = StatusIgnored, "branch deleted"
 	case r.Branch == "":
 		r.Status, r.Reason = StatusIgnored, "not a branch push"
+	case src == SourceHosted && e.hostedHasNoSpec(ev):
+		r.Status, r.Reason = StatusIgnored, "no pipeline file (.oprelease.yml): nothing to deploy"
 	case src == SourceHosted && e.hostedTrigger(ev) != nil:
 		r.Status, r.Reason = StatusIgnored, e.hostedTrigger(ev).Error()
 	case src != SourceHosted || !e.hasPipelineFile(ev):

@@ -242,3 +242,27 @@ type allowAll struct{}
 func (allowAll) Eval(context.Context, string, string, []byte) (bundlebuild.Outcome, error) {
 	return bundlebuild.Outcome{Allowed: true}, nil
 }
+
+// A hosted push with no pipeline file at all (neither .oprelease.yml nor the
+// legacy oprelease.json) has nothing to deploy: it is ignored, not failed.
+func TestHostedPush_NoPipelineFileIsIgnored(t *testing.T) {
+	repo := t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	writeFiles(t, repo, map[string]string{"README.md": "# docs\n"})
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-qm", "init")
+	e := newEngine(t, Config{})
+	ev := push("main", gitIn(t, repo, "rev-parse", "HEAD"))
+	ev.Repo.FullName, ev.Repo.CloneURL = "hosted:o/docs", repo
+	if r, _, _ := e.SubmitHosted("n1", ev); r.Status != StatusIgnored || !strings.Contains(r.Reason, "no pipeline file") {
+		t.Fatalf("push without a pipeline file: %+v", r)
+	}
+	writeFiles(t, repo, map[string]string{SpecFile: "{}\n"})
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-qm", "legacy spec")
+	ev2 := push("main", gitIn(t, repo, "rev-parse", "HEAD"))
+	ev2.Repo.FullName, ev2.Repo.CloneURL = "hosted:o/docs", repo
+	if r, _, _ := e.SubmitHosted("n2", ev2); r.Status != StatusQueued {
+		t.Fatalf("legacy spec push: %+v", r)
+	}
+}

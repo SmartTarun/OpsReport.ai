@@ -46,6 +46,25 @@ push with a personal access token); a push starts a release like a GitHub
 webhook. Open `/console/`. Root modules may declare `variable "environment"`
 to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
 
+## Docker image
+
+`docker build -t opsrelease .` builds the server with the `opsrelease`
+command line, Terraform, OPA and git. Every push to `main` publishes it to
+`ghcr.io/smarttarun/opsrelease` (tags `main` and the short commit; `v*` tags
+publish the version). It needs `OPRELEASE_SIGNING_KEY` (make one with
+`docker run --rm --entrypoint oprelease -v data:/var/lib/oprelease
+ghcr.io/smarttarun/opsrelease:main keygen --out /var/lib/oprelease/policy`),
+`OPRELEASE_SESSION_KEY`, sign-in settings and an AWS (or LocalStack)
+endpoint; see [deploy/localstack](deploy/localstack/README.md) for a full
+local setup.
+
+## Sign-in, roles and FDE teams
+
+Single sign-on with any OpenID Connect provider (Entra ID, Okta, Google,
+Keycloak, ...), built-in roles scoped to a team, engagement or environment,
+identity-provider groups mapped to roles, and FDE teams each run by their own
+team admin, with every change audited. See [docs/ACCESS.md](docs/ACCESS.md).
+
 ## Pipeline as code (`.oprelease.yml`)
 
 Developers describe a release in one file in their repository: trigger,
@@ -68,6 +87,10 @@ review branch. It runs on a local Llama model through Ollama
 (`ollama pull llama3.1:8b`; `OPRELEASE_AI_URL`, `OPRELEASE_AI_MODEL`), so no
 customer data leaves the machine and there is no per-token cost; without a
 model it answers from search. Open `/console/` (My day).
+
+The repository editor has a coding agent that uses the same model, or your own
+Claude, OpenAI, Azure OpenAI, Gemini, Bedrock or Mistral account:
+[docs/AGENT.md](docs/AGENT.md).
 
 ## Release graph (Explorer)
 

@@ -33,6 +33,28 @@ func (e *Engine) hostedFile(ev github.PushEvent) (pipelinefile.File, bool, error
 	return pipelinefile.File{}, false, nil
 }
 
+// hostedHasNoSpec reports a hosted push whose commit has neither a pipeline
+// file nor the legacy oprelease.json: nothing to deploy. It is false when
+// the commit cannot be read (the run then reports why).
+func (e *Engine) hostedHasNoSpec(ev github.PushEvent) bool {
+	if e.hasPipelineFile(ev) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	bin := e.c.GitBin
+	if bin == "" {
+		bin = "git"
+	}
+	git := func(args ...string) error {
+		return exec.CommandContext(ctx, bin, append([]string{"--git-dir", gitDir(ev.Repo.CloneURL)}, args...)...).Run()
+	}
+	if git("cat-file", "-e", ev.After+"^{commit}") != nil {
+		return false
+	}
+	return git("cat-file", "-e", ev.After+":"+SpecFile) != nil
+}
+
 func (e *Engine) hasPipelineFile(ev github.PushEvent) bool {
 	_, ok, _ := e.hostedFile(ev)
 	return ok

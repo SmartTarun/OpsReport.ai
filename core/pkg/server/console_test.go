@@ -15,6 +15,7 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
@@ -22,6 +23,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graphsync"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -36,9 +38,14 @@ type console struct {
 	repos *gitserver.Server
 	graph *graphsync.Syncer
 	es    *engagements.Service
+	ai    *llm.Store
+	model *fakeModel
 }
 
-func setupConsole(t *testing.T) *console {
+func setupConsole(t *testing.T) *console { t.Helper(); return setupConsoleWith(t, nil) }
+
+// setupConsoleWith is setupConsole with a hook to adjust the Options.
+func setupConsoleWith(t *testing.T, adjust func(*Options)) *console {
 	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(nil)
 	s := dsse.NewEd25519Signer(priv)
@@ -69,11 +76,26 @@ func setupConsole(t *testing.T) *console {
 	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys, Engagements: es}}
 	cat := &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}
 	as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: cat.List}
-	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
-		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as}))
+	ai, err := llm.OpenStore(filepath.Join(dir, "ai"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	props, err := codeagent.OpenStore(filepath.Join(dir, "agent"), s, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &fakeModel{} // down until a test gives it replies
+	agent := &codeagent.Engine{LLM: &llm.Switch{Store: ai, Default: model}}
+	opts := Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
+		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as,
+		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props}
+	if adjust != nil {
+		adjust(&opts)
+	}
+	srv := httptest.NewServer(Handler(opts))
 	t.Cleanup(srv.Close)
 	repos.BaseURL = srv.URL
-	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es}
+	return &console{t: t, srv: srv, auth: a, lc: lc, eng: eng, repos: repos, graph: gs, es: es, ai: ai, model: model}
 }
 
 // call does an authenticated API request as user and decodes the reply.
@@ -160,12 +182,9 @@ func TestConsole_PromotionWithSignedApprovals(t *testing.T) {
 	if code := c.call("bob", "POST", "/api/releases/"+rel.ID+"/promote", map[string]string{"environment": "prod"}, &e); code != 409 {
 		t.Fatalf("out-of-order promotion: %d %v", code, e)
 	}
-	var audit struct {
-		Verified bool `json:"verified"`
-		Entries  []any
-	}
+	var audit struct{ Releases auditTrail }
 	c.call("bob", "GET", "/api/audit", nil, &audit)
-	if !audit.Verified || len(audit.Entries) < 4 {
+	if !audit.Releases.Verified || len(audit.Releases.Entries) < 4 {
 		t.Fatalf("%+v", audit)
 	}
 }
@@ -236,6 +255,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 	}
 	git("init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(w, "main.tf"), []byte("# infra\n"), 0o644)
+	os.WriteFile(filepath.Join(w, ".oprelease.yml"), []byte("version: 1\n"), 0o644) // a pipeline file: there is something to release
 	git("add", ".")
 	git("commit", "-qm", "init")
 	sha := git("rev-parse", "HEAD")
@@ -267,7 +287,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Oprelease console", "/console/app.js": "textContent", "/console/code.js": "viewCode", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement",
+	for p, want := range map[string]string{"/console/": "Ops-release.ai console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {
@@ -290,7 +310,7 @@ func TestConsole_WebEditorCommitStartsRelease(t *testing.T) {
 	c.call("tarun", "POST", "/api/repos", map[string]string{"Name": "infra"}, nil)
 	var res map[string]string
 	if code := c.call("tarun", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "message": "Add main.tf",
-		"writes": map[string]string{"main.tf": "# hi\n"}}, &res); code != 201 || len(res["sha"]) != 40 {
+		"writes": map[string]string{"main.tf": "# hi\n", ".oprelease.yml": "version: 1\n"}}, &res); code != 201 || len(res["sha"]) != 40 {
 		t.Fatalf("%d %v", code, res)
 	}
 	first := res["sha"]
@@ -316,5 +336,36 @@ func TestConsole_WebEditorCommitStartsRelease(t *testing.T) {
 	c.call("bob", "GET", "/api/repos/tarun/infra/pushes", nil, &pushes)
 	if len(pushes) != 2 || pushes[0].Via != "web editor" {
 		t.Fatalf("%+v", pushes)
+	}
+}
+
+func TestConsole_CreateBranch(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	c := setupConsole(t)
+	c.call("tarun", "POST", "/api/repos", map[string]string{"Name": "infra"}, nil)
+	var res map[string]any
+	// An empty repository explains what to do first.
+	if code := c.call("tarun", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "dev", "from": "main"}, &res); code != 409 ||
+		!strings.Contains(res["error"].(string), "first file") {
+		t.Fatalf("empty repo: %d %v", code, res)
+	}
+	var cm map[string]string
+	c.call("tarun", "POST", "/api/repos/tarun/infra/commits", map[string]any{"branch": "main", "message": "Add README", "writes": map[string]string{"README.md": "# hi\n"}}, &cm)
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "feature/vpc", "from": "main"}, &res); code != 201 ||
+		res["name"] != "feature/vpc" || res["commit"] != cm["sha"] {
+		t.Fatalf("%d %v", code, res)
+	}
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "feature/vpc", "from": "main"}, &res); code != 409 {
+		t.Fatalf("duplicate: %d %v", code, res)
+	}
+	if code := c.call("alice", "POST", "/api/repos/tarun/infra/branches", map[string]string{"name": "bad name", "from": "main"}, &res); code != 400 {
+		t.Fatalf("bad name: %d %v", code, res)
+	}
+	var info struct{ Branches []gitserver.Branch }
+	c.call("bob", "GET", "/api/repos/tarun/infra", nil, &info)
+	if len(info.Branches) != 2 {
+		t.Fatalf("%+v", info)
 	}
 }

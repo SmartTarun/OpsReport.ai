@@ -49,7 +49,7 @@ func checkPipeline(raw []byte) pipelineView {
 
 func (o Options) registerPipelines(mux *http.ServeMux) {
 	a := o.Auth
-	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(jsonOnly(h))) }
+	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 
 	// Public: editors fetch it for autocomplete and validation.
 	mux.HandleFunc("GET /schema/oprelease.json", func(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +89,7 @@ func (o Options) registerPipelines(mux *http.ServeMux) {
 					v.Path = name
 					break
 				}
-				if !errors.Is(err, gitserver.ErrNotFound) && !repo.Empty {
+				if !errors.Is(err, gitserver.ErrFileNotFound) && !errors.Is(err, gitserver.ErrNotFound) && !repo.Empty {
 					writeJSON(w, gitCode(err), errBody(err.Error()))
 					return
 				}

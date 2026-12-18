@@ -67,7 +67,7 @@ type Schema struct {
 
 var (
 	ErrSchema   = errors.New("graph: change does not fit the schema")
-	ErrNotFound = errors.New("graph: object not found")
+	ErrNotFound = errors.New("graph: nothing with that id is in the release map yet")
 )
 
 var typeRE = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)

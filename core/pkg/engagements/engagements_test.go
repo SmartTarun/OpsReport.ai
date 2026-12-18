@@ -102,7 +102,7 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	s, _ := open(t)
 	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex"}, "tarun")
 	bad, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "pipeline", Content: "x", Problems: []string{"line 1: bad"}}, "tarun")
-	if _, err := s.SignOffDeliverable(e.ID, bad.ID, "tarun", "approve", ""); !errors.Is(err, ErrState) {
+	if _, err := s.SignOffDeliverable(e.ID, bad.ID, "reviewer", "approve", ""); !errors.Is(err, ErrState) {
 		t.Fatalf("invalid draft approved: %v", err)
 	}
 	d, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "pipeline", Title: "Pipeline", Content: "version: 1\n", GeneratedBy: "rules"}, "tarun")
@@ -111,10 +111,10 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	if _, err := s.Apply(e.ID, d.ID, "tarun", apply); !errors.Is(err, ErrState) || called != 0 {
 		t.Fatalf("applied without sign-off: %v", err)
 	}
-	if _, err := s.SignOffDeliverable(e.ID, d.ID, "tarun", "maybe", ""); !errors.Is(err, ErrInvalid) {
+	if _, err := s.SignOffDeliverable(e.ID, d.ID, "reviewer", "maybe", ""); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad decision: %v", err)
 	}
-	d, err := s.SignOffDeliverable(e.ID, d.ID, "tarun", "approve", "ok")
+	d, err := s.SignOffDeliverable(e.ID, d.ID, "reviewer", "approve", "ok")
 	if err != nil || d.Status != "signed-off" {
 		t.Fatalf("%+v %v", d, err)
 	}
@@ -134,6 +134,62 @@ func TestDeliverableSignOffAndApply(t *testing.T) {
 	}
 	if _, err := s.Apply(e.ID, d.ID, "tarun", apply); !errors.Is(err, ErrState) || called != 1 {
 		t.Fatal("applied twice")
+	}
+}
+
+// Four-eyes: the delivery team cannot sign off its own requirements, and
+// nobody signs off a deliverable they asked the assistant to draft.
+func TestSelfSignOffRefused(t *testing.T) {
+	s, _ := open(t)
+	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex", Team: []string{"maya"}}, "tarun")
+	r, _ := s.AddRequirement(e.ID, Requirement{Title: "Nightly report", Priority: "must"}, "maya")
+	r.Status = "delivered"
+	r, _ = s.UpdateRequirement(e.ID, r.ID, r, "maya")
+	for _, who := range []string{"maya", "tarun"} { // author, and creator of the engagement (team)
+		if _, err := s.SignOffRequirement(e.ID, r.ID, who, "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+			t.Fatalf("%s signed off the team's own requirement: %v", who, err)
+		}
+	}
+	// A customer outside the team may reject, and sign off after redelivery.
+	r, err := s.SignOffRequirement(e.ID, r.ID, "cfo", "reject", "not yet")
+	if err != nil || r.Status != "in-progress" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r.Status = "delivered"
+	r, _ = s.UpdateRequirement(e.ID, r.ID, r, "maya")
+	if r.SignOff != nil {
+		t.Fatalf("redelivery kept the old rejection: %+v", r.SignOff)
+	}
+	if r, err := s.SignOffRequirement(e.ID, r.ID, "cfo", "approve", ""); err != nil || r.Status != "signed-off" {
+		t.Fatalf("%+v %v", r, err)
+	}
+
+	// When customer sign-off is restricted, only listed customers may sign.
+	s.CustomerSignOff = func(login string) bool { return login == "acme-sponsor" }
+	r2, _ := s.AddRequirement(e.ID, Requirement{Title: "Audit export", Priority: "should"}, "maya")
+	r2.Status = "delivered"
+	r2, _ = s.UpdateRequirement(e.ID, r2.ID, r2, "maya")
+	if _, err := s.SignOffRequirement(e.ID, r2.ID, "qa-lead", "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+		t.Fatalf("non-customer signed the customer sign-off: %v", err)
+	}
+	// A customer account signs only engagements that invite it.
+	if _, err := s.SignOffRequirement(e.ID, r2.ID, "acme-sponsor", "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+		t.Fatalf("uninvited customer signed off: %v", err)
+	}
+	e.Sponsors = []string{"acme-sponsor"}
+	if _, err := s.Update(e.ID, e, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SignOffRequirement(e.ID, r2.ID, "acme-sponsor", "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	d, _ := s.AddDeliverable(Deliverable{EngagementID: e.ID, Kind: "golive-plan", Title: "Plan", Content: "# plan\n"}, "maya")
+	if _, err := s.SignOffDeliverable(e.ID, d.ID, "maya", "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+		t.Fatalf("requester signed off own draft: %v", err)
+	}
+	if d, err := s.SignOffDeliverable(e.ID, d.ID, "qa-lead", "approve", ""); err != nil || d.Status != "signed-off" {
+		t.Fatalf("%+v %v", d, err)
 	}
 }
 
@@ -232,5 +288,136 @@ func TestSearchWithNoMatchIsEmptyArray(t *testing.T) {
 	s.AddDocument(e.ID, "a.md", "other", []byte("hello world"), "tarun")
 	if b, _ := json.Marshal(s.Search(e.ID, "kubernetes", 5)); string(b) != "[]" {
 		t.Fatalf("%s", b)
+	}
+}
+
+func TestCreate_UnknownRepoRefused(t *testing.T) {
+	s, _ := open(t)
+	s.RepoKnown = func(full string) bool { return full == "acme/infra" }
+	if _, err := s.Create(Engagement{Name: "X", Customer: "Acme", Repos: []string{"acme/nope"}}, "maya"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown repo accepted: %v", err)
+	}
+	e, err := s.Create(Engagement{Name: "X", Customer: "Acme", Repos: []string{"acme/infra"}}, "maya")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A repository already listed stays even if it is gone now.
+	s.RepoKnown = func(string) bool { return false }
+	e.Summary = "changed"
+	if _, err := s.Update(e.ID, e, "maya"); err != nil {
+		t.Fatalf("existing repo refused on update: %v", err)
+	}
+}
+
+// Sponsors: kept when a client leaves them out, refused when they are on the
+// team, and every change is on the audit trail.
+func TestSponsors(t *testing.T) {
+	s, _ := open(t)
+	e, err := s.Create(Engagement{Name: "Edge", Customer: "Globex", Sponsors: []string{"cfo"}}, "maya")
+	if err != nil || !e.Invited("cfo") || e.Invited("cto") {
+		t.Fatalf("%+v %v", e, err)
+	}
+	in := e
+	in.Sponsors = nil
+	if e, _ = s.Update(e.ID, in, "maya"); len(e.Sponsors) != 1 {
+		t.Fatalf("update without sponsors dropped them: %v", e.Sponsors)
+	}
+	in.Sponsors = []string{"maya"}
+	if _, err := s.Update(e.ID, in, "maya"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("team member accepted as sponsor: %v", err)
+	}
+	in.Sponsors = []string{"cfo", "cto"}
+	if _, err := s.Update(e.ID, in, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := s.Audit(e.ID)
+	if es[len(es)-1].Kind != "engagement.sponsors_changed" || es[len(es)-1].Detail["sponsors"] != "cfo,cto" {
+		t.Fatalf("last audit entry %+v", es[len(es)-1])
+	}
+	if !(Engagement{Sample: true}).Invited("anyone") {
+		t.Fatal("the sample is for everyone")
+	}
+}
+
+// The customer agrees the whole scope in one signed decision. It marks the
+// proposed requirements agreed, goes out of date when the scope changes, and
+// shows in the evidence pack, re-verified.
+func TestScopeAgreement(t *testing.T) {
+	s, _ := open(t)
+	s.CustomerSignOff = func(l string) bool { return l == "cfo" || l == "other" }
+	e, _ := s.Create(Engagement{Name: "Edge", Customer: "Globex", Sponsors: []string{"cfo"}}, "maya")
+	if _, err := s.SignOffScope(e.ID, "cfo", "approve", ""); !errors.Is(err, ErrState) {
+		t.Fatalf("agreed an empty scope: %v", err)
+	}
+	r1, _ := s.AddRequirement(e.ID, Requirement{Title: "Nightly import", Priority: "must"}, "maya")
+	s.AddRequirement(e.ID, Requirement{Title: "Alerts", Priority: "should"}, "maya")
+	if st := s.Scope(e.ID); !st.Pending || st.Agreed {
+		t.Fatalf("new scope %+v", st)
+	}
+	if _, n, err := s.RequestSignOff(e.ID, "maya"); err != nil || n != 1 {
+		t.Fatalf("asking for scope agreement: %d %v", n, err)
+	}
+	for _, who := range []string{"maya", "other"} { // team member; customer not invited
+		if _, err := s.SignOffScope(e.ID, who, "approve", ""); !errors.Is(err, ErrSelfSignOff) {
+			t.Fatalf("%s agreed the scope: %v", who, err)
+		}
+	}
+	if _, err := s.SignOffScope(e.ID, "cfo", "reject", "alerts are a must"); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Scope(e.ID); !st.Pending || st.SignOff.Comment != "alerts are a must" {
+		t.Fatalf("after rejection %+v", st)
+	}
+	if _, err := s.SignOffScope(e.ID, "cfo", "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.Requirements(e.ID) {
+		if r.Status != "agreed" {
+			t.Fatalf("%s is %s after agreement", r.ID, r.Status)
+		}
+	}
+	// Delivering work keeps the agreement.
+	r1.Status = "delivered"
+	s.UpdateRequirement(e.ID, r1.ID, r1, "maya")
+	if st := s.Scope(e.ID); !st.Agreed || st.Pending {
+		t.Fatalf("delivery undid the agreement: %+v", st)
+	}
+	ev, _ := s.Evidence(e.ID)
+	if ev.SignOffs[0].Kind != "scope" || !ev.SignOffs[0].Verified {
+		t.Fatalf("evidence %+v", ev.SignOffs[0])
+	}
+	// A new requirement puts the scope out of date.
+	s.AddRequirement(e.ID, Requirement{Title: "Export", Priority: "could"}, "maya")
+	if st := s.Scope(e.ID); st.Agreed || !st.Changed || !st.Pending {
+		t.Fatalf("changed scope %+v", st)
+	}
+	if ev, _ = s.Evidence(e.ID); ev.SignOffs[0].Verified || ev.SignOffs[0].Problem == "" {
+		t.Fatalf("stale scope verified in evidence: %+v", ev.SignOffs[0])
+	}
+	es, _ := s.Audit(e.ID)
+	n := 0
+	for _, a := range es {
+		if a.Kind == "scope.signoff" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d scope sign-offs on the audit trail", n)
+	}
+}
+
+// Acronyms find the words a statement of work spells out.
+func TestSearchExpandsAcronyms(t *testing.T) {
+	chunks := []Chunk{
+		{Kind: "doc", Ref: "D1", Title: "sow.md", Text: "Budget: 12,500 USD a month."},
+		{Kind: "doc", Ref: "D2", Title: "sow.md", Text: "Recovery point objective 5 minutes, recovery time objective 30 minutes."},
+	}
+	for _, q := range []string{"What are the RPO and RTO?", "rto"} {
+		if h := rank(chunks, q, 3); len(h) == 0 || h[0].Ref != "D2" {
+			t.Fatalf("%q found %+v", q, h)
+		}
+	}
+	if h := rank(chunks, "monthly budget", 3); len(h) == 0 || h[0].Ref != "D1" {
+		t.Fatalf("budget found %+v", h)
 	}
 }

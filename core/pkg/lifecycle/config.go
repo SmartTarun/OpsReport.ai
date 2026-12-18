@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 )
 
 // Environment is a deployment target with its own Terraform state and
@@ -34,6 +35,14 @@ type Environment struct {
 	// AutoPromote queues this environment automatically when the previous
 	// phase succeeds (approvals still apply).
 	AutoPromote bool `json:"autoPromote,omitempty"`
+	// Approvers, when set, are the only people (logins) whose approval
+	// counts here. Empty: anyone signed in except the pusher and requester.
+	Approvers []string `json:"approvers,omitempty"`
+}
+
+// MayApprove reports whether login is allowed to decide deployments here.
+func (e Environment) MayApprove(login string) bool {
+	return len(e.Approvers) == 0 || slices.Contains(e.Approvers, login)
 }
 
 // Lifecycle is an ordered list of environment names.
@@ -82,6 +91,11 @@ func (c Config) Validate() error {
 		}
 		if e.Approvals < 0 || e.Approvals > 10 {
 			return bad("environment %q: approvals must be 0..10", e.Name)
+		}
+		for _, a := range e.Approvers {
+			if !loginRE.MatchString(a) {
+				return bad("environment %q: approver %q is not a valid login", e.Name, a)
+			}
 		}
 		envs[e.Name] = true
 	}
@@ -152,6 +166,8 @@ func (l Lifecycle) Index(env string) int {
 	}
 	return -1
 }
+
+var loginRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 
 // Example is a three-stage catalogue: dev deploys on push, qa needs one
 // approval, prod needs two.

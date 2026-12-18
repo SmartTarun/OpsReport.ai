@@ -297,3 +297,97 @@ func TestExampleFileIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An environment with named approvers accepts decisions only from them;
+// everyone else sees the deployment read-only in their inbox.
+func TestDecide_OnlyNamedApprovers(t *testing.T) {
+	cfg := Example()
+	cfg.Environments[1].Approvers = []string{"qa-lead", "release-manager"}
+	s := open(t, t.TempDir(), cfg)
+	r, dev, _, _ := s.CreateRelease(in)
+	succeed(t, s, dev, cfgA)
+	qa, _, _ := s.Promote(r.ID, "qa", "x")
+	if _, err := s.Decide(qa.ID, "acme-sponsor", approval.Approve, ""); !errors.Is(err, ErrNotApprover) {
+		t.Fatalf("outsider approved: %v", err)
+	}
+	for _, it := range s.Inbox("acme-sponsor") {
+		if it.Deployment.ID == qa.ID && (it.CanDecide || it.Why == "") {
+			t.Fatalf("outsider offered a decision: %+v", it)
+		}
+	}
+	for _, it := range s.Inbox("qa-lead") {
+		if it.Deployment.ID == qa.ID && !it.CanDecide {
+			t.Fatalf("named approver not offered a decision: %+v", it)
+		}
+	}
+	if qa, err := s.Decide(qa.ID, "qa-lead", approval.Approve, ""); err != nil || qa.Status != Queued {
+		t.Fatalf("%+v %v", qa, err)
+	}
+	bad := Example()
+	bad.Environments[2].Approvers = []string{"bad name"}
+	if err := bad.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("bad approver accepted: %v", err)
+	}
+}
+
+// Releases count 1, 2, 3 on their own; deployments do not use up numbers.
+func TestIDs_CountPerKind(t *testing.T) {
+	s := open(t, t.TempDir(), Example())
+	r1, d1, _, err := s.CreateRelease(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in2 := in
+	in2.Commit = strings.Repeat("b", 40)
+	r2, _, _, err := s.CreateRelease(in2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.ID != "rel-000001" || r2.ID != "rel-000002" || d1.ID != "dep-000001" {
+		t.Fatalf("ids %s %s %s", r1.ID, r2.ID, d1.ID)
+	}
+}
+
+func TestRollback(t *testing.T) {
+	s := open(t, t.TempDir(), Example())
+	if _, err := s.PlanRollback("o/app", "dev", ""); !errors.Is(err, ErrNoRollback) {
+		t.Fatalf("empty: %v", err)
+	}
+	if _, err := s.PlanRollback("o/app", "nope", ""); !errors.Is(err, ErrUnknownEnv) {
+		t.Fatalf("unknown env: %v", err)
+	}
+	r1, d1, _, _ := s.CreateRelease(in)
+	if _, err := s.PlanRollback("o/app", "dev", ""); !errors.Is(err, ErrInProgress) {
+		t.Fatalf("while queued: %v", err)
+	}
+	succeed(t, s, d1, cfgA)
+	if _, err := s.PlanRollback("o/app", "dev", ""); !errors.Is(err, ErrNoRollback) {
+		t.Fatalf("one release: %v", err)
+	}
+	in2 := in
+	in2.Commit = strings.Repeat("b", 40)
+	r2, d2, _, _ := s.CreateRelease(in2)
+	succeed(t, s, d2, cfgA)
+
+	p, err := s.PlanRollback("o/app", "dev", "")
+	if err != nil || p.From.ReleaseID != r2.ID || p.To.ReleaseID != r1.ID {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	if _, err := s.PlanRollback("o/app", "dev", "rel-999999"); !errors.Is(err, ErrNoRollback) {
+		t.Fatalf("unknown target: %v", err)
+	}
+	var fired []Deployment
+	s.OnQueued(func(d Deployment) { fired = append(fired, d) })
+	d, p, err := s.Rollback("o/app", "dev", r1.ID, "maya")
+	if err != nil || d.ReleaseID != r1.ID || d.Commit != in.Commit || d.Status != Queued || len(fired) != 1 || p.From.ID != d2.ID {
+		t.Fatalf("rollback %+v %+v %v fired=%d", d, p, err, len(fired))
+	}
+	// A second rollback waits for the first to finish.
+	if _, _, err := s.Rollback("o/app", "dev", "", "maya"); !errors.Is(err, ErrInProgress) {
+		t.Fatalf("second rollback: %v", err)
+	}
+	succeed(t, s, d, cfgA)
+	if p, _ := s.PlanRollback("o/app", "dev", ""); p.From.ID != d.ID || p.To.ReleaseID != r2.ID {
+		t.Fatalf("after rollback the live one is the rollback: %+v", p)
+	}
+}
