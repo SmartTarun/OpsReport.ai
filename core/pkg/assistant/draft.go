@@ -377,7 +377,7 @@ func (a *Assistant) DraftPipeline(ctx context.Context, eid, repo, by string) (en
 	content, gen := a.rulesPipeline(e, p), "rules"
 	if a.Status(ctx).Mode == "model" {
 		if y, ok := a.modelPipeline(ctx, e, c, p, content, catalog); ok {
-			content, gen = y, a.LLM.Name()
+			content, gen = y, modelName(ctx, a.LLM)
 		}
 	}
 	checks := p.checks(content)
@@ -528,7 +528,7 @@ func (a *Assistant) DraftGoLivePlan(ctx context.Context, eid, by string) (engage
 		prompt := "Write a three-sentence executive summary for a customer stakeholder of this go-live plan. Plain business language, no headings.\n\n" + content
 		if s, err := a.LLM.Chat(ctx, []ChatMessage{{Role: "user", Content: prompt}}); err == nil && s != "" {
 			content = strings.Replace(content, "\n## Scope", "\n## Executive summary\n\n"+s+"\n\n## Scope", 1)
-			gen = a.LLM.Name()
+			gen = modelName(ctx, a.LLM)
 		}
 	}
 	var src []string

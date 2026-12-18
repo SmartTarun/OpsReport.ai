@@ -327,7 +327,7 @@ async function viewSettings() {
     const k = kinds.find((x) => x.kind === cfg.kind) || { label: cfg.kind };
     return page("Settings", "AI provider: the model behind the engagement assistant and the coding agent.",
       h("div", { class: "card" }, h("p", {}, "In use: ", h("b", {}, `${k.label || cfg.kind}${cfg.model ? " · " + cfg.model : ""}`), "."),
-        h("p", { class: "small mute" }, "Only an administrator can change the AI provider, because it applies to everyone on this server.")));
+        h("p", { class: "small mute" }, "Only an administrator can change the AI provider, because it applies to everyone on this server.")), await copilotCard());
   }
   const pick = h("select", { onchange: () => draw() }, ...kinds.map((k) => h("option", { value: k.kind, selected: k.kind === cfg.kind }, k.label)));
   const note = h("div", {}), fields = h("div", { class: "aiform" }), result = h("div", { class: "airesult", role: "status" });
@@ -374,6 +374,55 @@ async function viewSettings() {
       h("div", { class: "aiform" }, h("label", {}, "Provider", pick), note, fields,
         h("div", { class: "row" }, h("button", { onclick: test }, "Test connection"), h("button", { class: "primary", onclick: save }, "Save"),
           saved ? h("button", { class: "danger", onclick: reset }, "Use the server default") : null), result),
-      h("p", { class: "small mute", style: "margin-bottom:0" }, "Test connection only lists models, so it costs nothing. Keys are encrypted on this server and never shown again. Changing the endpoint needs the key again.")));
+      h("p", { class: "small mute", style: "margin-bottom:0" }, "Test connection only lists models, so it costs nothing. Keys are encrypted on this server and never shown again. Changing the endpoint needs the key again.")),
+    await copilotCard());
 }
+// ---------- Settings > Your GitHub Copilot ----------
+// Each person connects their own GitHub account; the token is kept encrypted
+// on the server and never shown again.
+async function copilotCard() {
+  if (features.customer) return "";
+  let st;
+  try { st = await api("/api/ai/copilot"); } catch { return ""; }
+  const box = h("div", { class: "aiform" }), out = h("div", { class: "airesult", role: "status" });
+  const say = (ok, text) => { out.className = "airesult " + (ok ? "ok" : "bad"); out.textContent = text; };
+  const again = () => viewSettings();
+  const busy = (fn) => async (ev) => { const b = ev.currentTarget; b.disabled = true; try { await fn(); } catch (e) { say(false, e.message); } b.disabled = false; };
+  let timer = 0;
+  const poll = async (every) => {
+    clearTimeout(timer);
+    if (!box.isConnected) return;
+    const r = await api("/api/ai/copilot/device/poll", { method: "POST", body: {} }).catch((e) => ({ status: "failed", error: e.message }));
+    if (r.connection) { toast("GitHub connected as " + r.connection.githubLogin); return again(); }
+    if (r.status === "pending") { timer = setTimeout(() => poll(every), every * 1000); return; }
+    say(false, r.status === "expired" ? "The code expired. Start again." : r.error || "GitHub sign-in did not finish.");
+  };
+  const device = busy(async () => {
+    const c = await api("/api/ai/copilot/device", { method: "POST", body: {} });
+    box.replaceChildren(h("p", {}, "Open ", h("a", { href: c.verificationUri, target: "_blank", rel: "noopener" }, c.verificationUri), " and enter this code:"),
+      h("p", {}, h("code", { class: "usercode", style: "font-size:1.4em;letter-spacing:2px" }, c.userCode)),
+      h("p", { class: "small mute" }, "This page finishes by itself once you approve it on GitHub."), out);
+    poll(Math.max(c.interval || 5, 2));
+  });
+  const tok = h("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: "github_pat_…" });
+  const paste = busy(async () => { await api("/api/ai/copilot/token", { method: "POST", body: { token: tok.value.trim() } }); toast("GitHub connected"); again(); });
+  const drop = busy(async () => { await api("/api/ai/copilot", { method: "DELETE" }); toast("GitHub disconnected"); again(); });
+  const c = st.connection;
+  if (c) {
+    box.append(h("p", {}, "Connected as ", h("b", {}, c.githubLogin), ` since ${when(c.connectedAt)}${c.tokenHint ? `, token ending ${c.tokenHint}` : ""}.`),
+      h("div", { class: "row" }, h("button", { class: "danger", onclick: drop }, "Disconnect GitHub")));
+  } else {
+    if (st.deviceSignIn) box.append(h("div", { class: "row" }, h("button", { class: "primary", onclick: device }, "Sign in with GitHub")));
+    box.append(h("label", {}, st.deviceSignIn ? "Or paste a fine-grained personal access token" : "Fine-grained personal access token", tok),
+      h("div", { class: "row" }, h("button", { onclick: paste }, "Connect")), out);
+  }
+  return h("div", { class: "card" }, h("b", {}, "Your GitHub Copilot"),
+    h("p", { class: "small", style: "margin:4px 0 8px" }, st.selected
+      ? "This server uses GitHub Copilot. Connect your own GitHub account and the assistant and the coding agent answer under your Copilot licence. Until you do, the local model answers for you."
+      : "An administrator has not chosen GitHub Copilot as the AI provider, so connecting your account changes nothing yet."),
+    box,
+    h("p", { class: "small mute", style: "margin-bottom:0" }, "A fine-grained token needs the Copilot Requests permission; classic tokens (ghp_) do not work. The token is encrypted on this server, used only for your own questions, and never shown again." +
+      ((st.blockedEngagements || []).length ? ` Copilot is turned off for ${st.blockedEngagements.length} engagement(s); they use the local model.` : "")));
+}
+
 routes.push(["settings", "Settings", () => viewSettings()]);

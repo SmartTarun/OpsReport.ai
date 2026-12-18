@@ -184,6 +184,8 @@ func Build(c Config, secret string, client *http.Client) (Provider, error) {
 	case KindBedrock:
 		return Bedrock{Region: c.Region, Model: c.Model, Endpoint: c.BaseURL, Client: client,
 			Creds: awsapi.Credentials{AccessKeyID: c.AccessKeyID, SecretAccessKey: secret}}, nil
+	case KindCopilot:
+		return Copilot{BridgeURL: c.BaseURL, Model: c.Model, BridgeKey: secret, Client: client}, nil
 	case KindOpenAI, KindGemini, KindMistral, KindCompat:
 		info, _ := Info(c.Kind)
 		return OpenAICompatible{Label: info.Label, BaseURL: c.BaseURL, APIKey: secret, Model: c.Model, Client: client}, nil
@@ -215,6 +217,7 @@ type Store struct {
 	aead  cipher.AEAD
 	audit *journal.Journal
 	d     map[string]stored
+	cp    *copilotState // GitHub connections and Copilot policy, loaded on first use
 	Now   func() time.Time
 }
 

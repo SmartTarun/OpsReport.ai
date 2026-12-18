@@ -48,13 +48,11 @@ func (a *Assistant) Status(ctx context.Context) Status {
 		return Status{Mode: "offline", Detail: "no model configured; answers come from search and live data"}
 	}
 	if err := a.LLM.Ready(ctx); err != nil {
-		return Status{Mode: "offline", Model: a.LLM.Name(), Detail: err.Error()}
+		return Status{Mode: "offline", Model: llm.ModelName(ctx, a.LLM), Detail: err.Error()}
 	}
 	detail := "model is ready"
-	if d, ok := a.LLM.(llm.Describer); ok {
-		detail = d.Describe()
-	}
-	return Status{Mode: "model", Model: a.LLM.Name(), Detail: detail}
+	detail = llm.Description(ctx, a.LLM)
+	return Status{Mode: "model", Model: llm.ModelName(ctx, a.LLM), Detail: detail}
 }
 
 const systemPrompt = `You are the Oprelease engagement assistant for a Forward Deployed Engineer (FDE).
@@ -219,6 +217,7 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 	}
 	g := a.ground(e, question)
 	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.sources()}
+	why := "local model not running"
 	if st := a.Status(ctx); st.Mode == "model" {
 		msgs := []ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT:\n" + g.render(e)}}
 		for _, h := range history {
@@ -246,11 +245,14 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 					text += "\n\nCheck before relying on this: " + strings.Join(bad, ", ") + " is not written in the documents or the scope."
 				}
 			}
-			msg.Text, msg.Mode = text, a.LLM.Name()
+			msg.Text, msg.Mode = text, llm.ModelName(ctx, a.LLM)
 			return a.Eng.AppendMessage(eid, msg)
 		}
+		if err != nil {
+			why = llm.ModelName(ctx, a.LLM) + " could not answer: " + strings.TrimPrefix(err.Error(), "llm: ")
+		}
 	}
-	msg.Text, msg.Mode = offlineAnswer(e, question, g), "offline"
+	msg.Text, msg.Mode = offlineAnswer(e, question, g, why), "offline"
 	return a.Eng.AppendMessage(eid, msg)
 }
 
@@ -330,9 +332,9 @@ func clip(s string, n int) string {
 
 // offlineAnswer is a useful answer without a model: the best passages, the
 // matching requirements and the live delivery status.
-func offlineAnswer(e engagements.Engagement, q string, g grounding) string {
+func offlineAnswer(e engagements.Engagement, q string, g grounding, why string) string {
 	var b strings.Builder
-	b.WriteString("Here is what the engagement record says (local model not running, so this is a search answer):\n")
+	b.WriteString("Here is what the engagement record says (" + why + ", so this is a search answer):\n")
 	for i, h := range g.Hits {
 		if i == 3 {
 			break

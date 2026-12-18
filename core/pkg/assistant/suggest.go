@@ -68,7 +68,7 @@ func (a *Assistant) SuggestRequirements(ctx context.Context, eid string) ([]Sugg
 	}
 	if a.Status(ctx).Mode == "model" {
 		if s := keep(a.modelSuggestions(ctx, c)); len(s) > 0 {
-			return s, a.LLM.Name(), nil
+			return s, modelName(ctx, a.LLM), nil
 		}
 	}
 	return keep(ruleSuggestions(c)), "rules", nil

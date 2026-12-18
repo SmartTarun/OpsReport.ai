@@ -562,15 +562,35 @@ function chatBox(e, msgs) {
 }
 
 async function tabAssistant(body, e) {
-  const [msgs, st] = await Promise.all([api(`/api/engagements/${e.id}/chat`), api("/api/assistant/status")]);
+  const [msgs, st, cp] = await Promise.all([api(`/api/engagements/${e.id}/chat`), api(`/api/assistant/status?engagement=${encodeURIComponent(e.id)}`),
+    features.customer ? null : api("/api/ai/copilot").catch(() => null)]);
   const c = chatBox(e, msgs);
   body.append(h("div", { class: "card chat" },
     h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(st)),
     h("p", { class: "small mute", style: "margin:4px 0 8px" }, st.mode === "model" ? `Answers come from ${st.model} (${st.detail}) and cite the documents [D], requirements [R] and live delivery data [L] they use.`
       : "No local model is answering, so answers come from search and live data. Start Ollama and run `ollama pull llama3.1:8b` for written answers." + (st.model ? ` (${st.detail})` : "")),
+    copilotLine(e, cp),
     c.log, c.sugg, c.form,
     h("p", { class: "small mute", style: "margin:6px 0 0" }, "The assistant is read-only. Anything it drafts waits for a signed sign-off on the Deliverables tab.")));
   c.end();
+}
+
+// copilotLine says whether GitHub Copilot answers on this engagement, and
+// lets an admin turn it off when the customer's documents must stay local.
+function copilotLine(e, cp) {
+  if (!cp || !cp.selected) return "";
+  const blocked = (cp.blockedEngagements || []).includes(e.id);
+  const toggle = async (ev) => {
+    ev.target.disabled = true;
+    try { await api(`/api/engagements/${e.id}/copilot`, { method: "PUT", body: { blocked: !blocked } }); toast(blocked ? "GitHub Copilot allowed for this engagement" : "GitHub Copilot turned off for this engagement"); route(); }
+    catch (err) { toast(err.message); ev.target.disabled = false; }
+  };
+  const text = blocked ? "GitHub Copilot is turned off for this engagement: its documents stay with the local model."
+    : cp.connection ? `GitHub Copilot answers here as ${cp.connection.githubLogin}, under your own Copilot licence.`
+    : "GitHub Copilot is on for this server, but you have not connected your GitHub account, so the local model answers for you.";
+  return h("div", { class: "row small", style: "margin:4px 0 8px" }, h("span", { class: "grow mute" }, text),
+    !blocked && !cp.connection ? h("a", { class: "btn", href: "#/settings" }, "Connect GitHub") : null,
+    features.admin ? h("button", { type: "button", onclick: toggle }, blocked ? "Allow Copilot here" : "Turn Copilot off here") : null);
 }
 
 async function tabDeliverables(body, e) {

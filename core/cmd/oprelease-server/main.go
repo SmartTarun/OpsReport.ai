@@ -31,6 +31,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/ghlogin"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
@@ -291,6 +292,13 @@ func run() error {
 	}
 	schemaURL := baseURL + "/schema/oprelease.json"
 	opts.AISettings = ai
+	// GitHub Copilot: each person connects their own GitHub account. Device
+	// sign-in needs the customer's own OAuth app or GitHub App (device flow
+	// on, no secret needed); without one, people paste a fine-grained token.
+	if id := env("OPRELEASE_GITHUB_CLIENT_ID", ""); id != "" {
+		opts.GitHubDevice = &ghlogin.Device{ClientID: id, Scope: env("OPRELEASE_GITHUB_SCOPE", "read:user"), BaseURL: env("OPRELEASE_GITHUB_URL", "")}
+	}
+	opts.GitHubAPI = env("OPRELEASE_GITHUB_API", "")
 	if opts.Repos != nil {
 		props, err := codeagent.OpenStore(filepath.Join(dataDir, "agent"), signer, trust)
 		if err != nil {

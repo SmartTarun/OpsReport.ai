@@ -1,6 +1,6 @@
 MODULES := ./core/... ./enterprise/... ./tools/boundarycheck/...
 
-.PHONY: cli all boundary vet unit integration lock-recovery core-standalone test e2e localstack-up localstack-down keys up down
+.PHONY: copilot-bridge cli all boundary vet unit integration lock-recovery core-standalone test e2e localstack-up localstack-down keys up down
 all: boundary vet test
 
 boundary:
@@ -56,3 +56,7 @@ down:
 # ---- Command line for Windows, macOS and Linux --------------------------------
 cli:
 	scripts/build-cli.sh
+
+# ---- GitHub Copilot bridge (separate module: keeps the SDK out of core) -------
+copilot-bridge:
+	cd bridges/copilot && GOWORK=off go test ./... && GOWORK=off go build -o ../../bin/copilot-bridge .
