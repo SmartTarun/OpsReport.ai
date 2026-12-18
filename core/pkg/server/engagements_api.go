@@ -42,6 +42,8 @@ type engagementCard struct {
 	MustOpen         int  `json:"mustOpen"`
 	DraftDeliverable int  `json:"draftDeliverables"`
 	AwaitingApproval int  `json:"awaitingApproval"`
+	AwaitingCustomer int  `json:"awaitingCustomer"` // delivered, not yet signed off
+	Decks            int  `json:"decks"`
 }
 
 func (o Options) card(e engagements.Engagement, now time.Time) engagementCard {
@@ -51,7 +53,10 @@ func (o Options) card(e engagements.Engagement, now time.Time) engagementCard {
 		d := int(t.Sub(now.Truncate(24*time.Hour)).Hours() / 24)
 		c.DaysToGoLive = &d
 	}
-	for _, r := range es.Requirements(e.ID) {
+	reqs := es.Requirements(e.ID)
+	c.AwaitingCustomer = len(engagements.AwaitingCustomer(reqs))
+	c.Decks = len(es.Decks(e.ID))
+	for _, r := range reqs {
 		c.Requirements++
 		if r.Status == "signed-off" {
 			c.SignedOff++
@@ -117,6 +122,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		if !decode(w, r, &in) {
 			return
 		}
+		in.Sample = false // only POST /api/engagements/sample makes the sample
 		e, err := es.Create(in, login(r))
 		if err != nil {
 			fail(w, err)
@@ -208,6 +214,90 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(d.Name))
+		_, _ = w.Write(raw)
+	})
+	// Client presentation: the customer's look, the request for sign-off and
+	// the decks generated from the engagement.
+	api("PUT /api/engagements/{id}/brand", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Primary    string `json:"primary"`
+			Accent     string `json:"accent"`
+			HideCredit bool   `json:"hideCredit"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		e, err := es.SetBrand(r.PathValue("id"), in.Primary, in.Accent, in.HideCredit, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
+	})
+	api("PUT /api/engagements/{id}/brand/logo", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Content string `json:"contentBase64"`
+		}
+		if !decodeN(w, r, &in, engagements.MaxLogoBytes*4/3+(16<<10)) {
+			return
+		}
+		raw, err := base64.StdEncoding.DecodeString(in.Content)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errBody("contentBase64 is not valid base64"))
+			return
+		}
+		e, err := es.SetLogo(r.PathValue("id"), raw, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
+	})
+	api("GET /api/engagements/{id}/brand/logo", func(w http.ResponseWriter, r *http.Request) {
+		raw, typ, err := es.Logo(r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "image/"+typ)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(raw)
+	})
+	api("POST /api/engagements/{id}/signoff-request", func(w http.ResponseWriter, r *http.Request) {
+		e, n, err := es.RequestSignOff(r.PathValue("id"), login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"engagement": e, "requirements": n})
+	})
+	api("GET /api/engagements/{id}/decks", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Decks(e.ID))
+		}
+	})
+	api("POST /api/engagements/{id}/decks", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Kind string `json:"kind"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		d, err := es.MakeDeck(r.PathValue("id"), in.Kind, login(r))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, d)
+	})
+	api("GET /api/engagements/{id}/decks/{deck}/file", func(w http.ResponseWriter, r *http.Request) {
+		d, raw, err := es.DeckFile(r.PathValue("id"), r.PathValue("deck"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+		w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote(d.FileName))
 		_, _ = w.Write(raw)
 	})
 	api("GET /api/engagements/{id}/search", func(w http.ResponseWriter, r *http.Request) {

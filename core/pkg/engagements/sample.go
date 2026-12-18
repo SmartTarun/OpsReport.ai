@@ -89,6 +89,7 @@ func (s *Service) DeleteSample(id, by string) error {
 	delete(s.d.Documents, id)
 	delete(s.d.Requirements, id)
 	delete(s.d.Deliverables, id)
+	delete(s.d.Decks, id)
 	if err := s.saveLocked(); err != nil {
 		return err
 	}

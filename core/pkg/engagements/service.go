@@ -42,19 +42,23 @@ var Stages = []string{"discovery", "build", "go-live", "hypercare", "closed"}
 
 // Engagement is one customer project.
 type Engagement struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Customer     string    `json:"customer"`
-	Summary      string    `json:"summary,omitempty"`
-	Stage        string    `json:"stage"`
-	GoLive       string    `json:"goLive,omitempty"` // YYYY-MM-DD
-	Repos        []string  `json:"repos"`            // repositories delivering it (owner/name)
-	Environments []string  `json:"environments"`     // e.g. dev, qa, prod
-	Team         []string  `json:"team"`
-	Sample       bool      `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
-	CreatedBy    string    `json:"createdBy"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Customer     string   `json:"customer"`
+	Summary      string   `json:"summary,omitempty"`
+	Stage        string   `json:"stage"`
+	GoLive       string   `json:"goLive,omitempty"` // YYYY-MM-DD
+	Repos        []string `json:"repos"`            // repositories delivering it (owner/name)
+	Environments []string `json:"environments"`     // e.g. dev, qa, prod
+	Team         []string `json:"team"`
+	Sample       bool     `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
+	Brand        *Brand   `json:"brand,omitempty"`  // the customer's look, for client decks
+	// SignOffRequestedAt is when the team last asked the customer to sign off
+	// delivered scope.
+	SignOffRequestedAt *time.Time `json:"signOffRequestedAt,omitempty"`
+	CreatedBy          string     `json:"createdBy"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	UpdatedAt          time.Time  `json:"updatedAt"`
 }
 
 // Document is an uploaded customer or project document.
@@ -135,6 +139,7 @@ type data struct {
 	Documents    map[string][]*Document    `json:"documents"`
 	Requirements map[string][]*Requirement `json:"requirements"`
 	Deliverables map[string][]*Deliverable `json:"deliverables"`
+	Decks        map[string][]*DeckRecord  `json:"decks,omitempty"`
 	Seq          int64                     `json:"seq"`
 }
 
@@ -275,6 +280,8 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	if e.Stage == "" {
 		e.Stage = "discovery"
 	}
+	// Set by their own calls (SetBrand, SetLogo, RequestSignOff), never here.
+	e.Brand, e.SignOffRequestedAt = nil, nil
 	if e.ID == "" {
 		e.ID = Slug(e.Customer + " " + e.Name)
 	}
