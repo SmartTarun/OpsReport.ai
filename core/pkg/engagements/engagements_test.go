@@ -282,3 +282,21 @@ func TestSearchWithNoMatchIsEmptyArray(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+func TestCreate_UnknownRepoRefused(t *testing.T) {
+	s, _ := open(t)
+	s.RepoKnown = func(full string) bool { return full == "acme/infra" }
+	if _, err := s.Create(Engagement{Name: "X", Customer: "Acme", Repos: []string{"acme/nope"}}, "maya"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown repo accepted: %v", err)
+	}
+	e, err := s.Create(Engagement{Name: "X", Customer: "Acme", Repos: []string{"acme/infra"}}, "maya")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A repository already listed stays even if it is gone now.
+	s.RepoKnown = func(string) bool { return false }
+	e.Summary = "changed"
+	if _, err := s.Update(e.ID, e, "maya"); err != nil {
+		t.Fatalf("existing repo refused on update: %v", err)
+	}
+}

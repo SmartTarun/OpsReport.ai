@@ -151,6 +151,10 @@ type Service struct {
 	// on a business requirement (e.g. the customer sponsors). Nil: anyone
 	// outside the engagement team.
 	CustomerSignOff func(login string) bool
+	// RepoKnown, when set, says whether a repository (owner/name) exists.
+	// A repository newly added to an engagement must be known, so that work
+	// applied to it later does not fail. Repositories already listed stay.
+	RepoKnown func(full string) bool
 }
 
 // Open loads (or creates) the store.
@@ -286,6 +290,9 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	if err := e.validate(); err != nil {
 		return e, err
 	}
+	if err := s.checkRepos(nil, e.Repos); err != nil {
+		return e, err
+	}
 	e.CreatedBy, e.CreatedAt, e.UpdatedAt = by, s.now().UTC(), s.now().UTC()
 	s.d.Engagements[e.ID] = &e
 	if err := s.saveLocked(); err != nil {
@@ -293,6 +300,19 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	}
 	s.record("engagement.created", by, e.ID, map[string]string{"customer": e.Customer, "name": e.Name})
 	return e, nil
+}
+
+// checkRepos refuses repositories added since had that RepoKnown does not know.
+func (s *Service) checkRepos(had, next []string) error {
+	if s.RepoKnown == nil {
+		return nil
+	}
+	for _, r := range next {
+		if !slices.Contains(had, r) && !s.RepoKnown(r) {
+			return fmt.Errorf("%w: repository %s does not exist: create it under Repositories first", ErrInvalid, r)
+		}
+	}
+	return nil
 }
 
 func nonNil(v []string) []string {
@@ -314,6 +334,9 @@ func (s *Service) Update(id string, in Engagement, by string) (Engagement, error
 	next.Name, next.Customer, next.Summary, next.Stage, next.GoLive = in.Name, in.Customer, in.Summary, in.Stage, in.GoLive
 	next.Repos, next.Environments, next.Team = nonNil(in.Repos), nonNil(in.Environments), nonNil(in.Team)
 	if err := next.validate(); err != nil {
+		return *e, err
+	}
+	if err := s.checkRepos(e.Repos, next.Repos); err != nil {
 		return *e, err
 	}
 	next.UpdatedAt = s.now().UTC()
