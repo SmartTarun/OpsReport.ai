@@ -58,6 +58,8 @@ const (
 	Approve          Action = "release.approve"
 	Rollback         Action = "release.rollback"
 	ManageTokens     Action = "tokens.manage"
+	QueryData        Action = "data.query"  // browse and query customer databases, dashboards
+	ManageData       Action = "data.manage" // add, change and remove database connections
 )
 
 // RoleInfo describes a role for the admin page.
@@ -69,8 +71,8 @@ type RoleInfo struct {
 }
 
 var (
-	team   = []Action{CreateEngagement, EditEngagement, ViewEngagement, AskAssistant, WriteCode, ViewDelivery, Promote, ManageTokens}
-	leader = append(slices.Clone(team), Approve, Rollback)
+	team   = []Action{CreateEngagement, EditEngagement, ViewEngagement, AskAssistant, WriteCode, ViewDelivery, Promote, ManageTokens, QueryData}
+	leader = append(slices.Clone(team), Approve, Rollback, ManageData)
 )
 
 // Builtin is the role catalogue, most powerful first.

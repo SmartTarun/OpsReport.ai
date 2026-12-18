@@ -79,7 +79,9 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			"rbac": o.Roles.RBAC != nil, "orgAdmin": o.Roles.RBAC != nil && o.Roles.RBAC.OrgAdmin(who),
 			"teamAdmin": o.Roles.RBAC != nil && len(o.Roles.RBAC.AdminOfTeams(who)) > 0,
 			"promote":   o.Roles.CanSomewhere(who, rbac.Promote), "approve": o.Roles.CanSomewhere(who, rbac.Approve),
-			"writeCode": o.Roles.CanSomewhere(who, rbac.WriteCode), "editEngagements": o.Roles.CanSomewhere(who, rbac.EditEngagement)})
+			"writeCode": o.Roles.CanSomewhere(who, rbac.WriteCode), "editEngagements": o.Roles.CanSomewhere(who, rbac.EditEngagement),
+			"connections": o.Connections != nil && !o.Roles.Customer(who) && o.Roles.CanSomewhere(who, rbac.QueryData),
+			"manageData":  o.Connections != nil && !o.Roles.Customer(who) && o.Roles.CanSomewhere(who, rbac.ManageData)})
 	})
 
 	if lc := o.Lifecycle; lc != nil {
