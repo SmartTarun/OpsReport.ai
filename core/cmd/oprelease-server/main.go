@@ -310,6 +310,16 @@ func run() error {
 		if len(opts.Roles.Customers) > 0 {
 			es.CustomerSignOff = opts.Roles.Customer
 		}
+		if opts.Repos != nil && tokens == nil {
+			// Only built-in repositories can be delivered to: refuse names
+			// that do not exist instead of failing when work is applied.
+			rp := opts.Repos
+			es.RepoKnown = func(full string) bool {
+				owner, name, _ := strings.Cut(full, "/")
+				_, err := rp.Get(context.Background(), owner, name)
+				return err == nil
+			}
+		}
 		opts.Engagements = es
 		opts.Assistant = &assistant.Assistant{Eng: es, LLM: model, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: schemaURL}
 	}
