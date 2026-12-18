@@ -295,3 +295,113 @@ func TestLiveFactsAreListedAsSources(t *testing.T) {
 		t.Fatalf("%d live sources, want %d: %+v", live, want, m.Sources)
 	}
 }
+
+// A figure that is in neither the context nor the question is asked about
+// again, and if the model still invents it, the answer says so.
+func TestModelAnswerFiguresAreChecked(t *testing.T) {
+	a, e := setup(t)
+	f := &fakeOllama{replies: []string{
+		"The RPO is 1 hour and the RTO is 2 hours.",           // invented
+		"The documents do not state the RPO or RTO.",          // corrected
+		"The budget is $9,999 a month [D1].",                  // invented
+		"The budget is $9,999 a month [D1].",                  // still invented
+		"The monthly budget is $4,000 [D1].\n1. Ask finance.", // grounded; list marker ignored
+	}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a.LLM = Ollama{URL: srv.URL, Model: "llama3.1:8b"}
+	m, _ := a.Ask(context.Background(), e.ID, "tarun", "What are the RPO and RTO?")
+	if m.Text != "The documents do not state the RPO or RTO." || len(f.got) != 2 {
+		t.Fatalf("not retried: %q after %d calls", m.Text, len(f.got))
+	}
+	if !strings.Contains(f.got[1][len(f.got[1])-1].Content, "These figures are not in the CONTEXT") {
+		t.Fatalf("retry prompt %q", f.got[1][len(f.got[1])-1].Content)
+	}
+	m, _ = a.Ask(context.Background(), e.ID, "tarun", "What is the budget?")
+	if !strings.Contains(m.Text, "Check before relying on this: 9,999 is not written") {
+		t.Fatalf("invented figure not flagged: %q", m.Text)
+	}
+	m, _ = a.Ask(context.Background(), e.ID, "tarun", "What is the monthly budget?")
+	if strings.Contains(m.Text, "Check before") || len(f.got) != 5 {
+		t.Fatalf("grounded answer flagged or retried: %q (%d calls)", m.Text, len(f.got))
+	}
+}
+
+func TestUngrounded(t *testing.T) {
+	known := "Budget 12,500 USD. RPO 5 minutes. [D1] sow.md"
+	if got := ungrounded("Budget is 12500 USD [D1], RPO 5 minutes, 80 percent alert.\n2. Next", known); len(got) != 1 || got[0] != "80 percent" {
+		t.Fatalf("%v", got)
+	}
+	if got := ungrounded("The RPO is 1 hour and the RTO is 2 hours, in 3 steps.", known); len(got) != 2 || got[0] != "1 hour" || got[1] != "2 hours" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A pipeline draft takes the region and latency target from the documents,
+// says what it could not find, and a model file that drops them is refused.
+func TestDraftPipelineFollowsTheDocuments(t *testing.T) {
+	a, e := setup(t)
+	d, err := a.DraftPipeline(context.Background(), e.ID, "acme/payments-infra", "tarun")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.Content, "region: us-east-1               # not in the documents") {
+		t.Fatalf("no region note:\n%s", d.Content)
+	}
+	if !strings.Contains(strings.Join(d.Checks, "\n"), "Not in the documents: the AWS region") {
+		t.Fatalf("checks %q", d.Checks)
+	}
+	a.Eng.AddDocument(e.ID, "arch.md", "architecture", []byte("Runs in eu-west-2. The gateway answers at p99 under 250 ms.\n"), "tarun")
+	d, _ = a.DraftPipeline(context.Background(), e.ID, "acme/payments-infra", "tarun")
+	for _, want := range []string{"region: eu-west-2", "monthlyLimit: 4000"} {
+		if !strings.Contains(d.Content, want) {
+			t.Errorf("draft lacks %q:\n%s", want, d.Content)
+		}
+	}
+	checks := strings.Join(d.Checks, "\n")
+	for _, want := range []string{"Region eu-west-2 from arch.md", "Monthly budget 4,000 from sow.md"} {
+		if !strings.Contains(checks, want) {
+			t.Errorf("checks lack %q: %q", want, d.Checks)
+		}
+	}
+	// A model file with the wrong region is sent back, then dropped for the rules file.
+	wrong := "```yaml\n" + strings.Replace(d.Content, "region: eu-west-2", "region: us-east-1", 1) + "```"
+	f := &fakeOllama{replies: []string{wrong, wrong}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a.LLM = Ollama{URL: srv.URL, Model: "llama3.1:8b"}
+	d, _ = a.DraftPipeline(context.Background(), e.ID, "acme/payments-infra", "tarun")
+	if d.GeneratedBy != "rules" || !strings.Contains(d.Content, "region: eu-west-2") {
+		t.Fatalf("wrong-region model file kept: %s\n%s", d.GeneratedBy, d.Content)
+	}
+	if len(f.got) != 2 || !strings.Contains(f.got[1][len(f.got[1])-1].Content, "keep `region: eu-west-2`") {
+		t.Fatalf("model not told about the region: %d calls", len(f.got))
+	}
+}
+
+// Suggested requirements come from the documents, skip what is already in
+// the scope, and drop model items with figures the documents do not have.
+func TestSuggestRequirements(t *testing.T) {
+	a, e := setup(t)
+	a.Eng.AddDocument(e.ID, "greenleaf.md", "sow", []byte("# SOW\n\nMust have: nightly stock import; store managers see stock within 15 minutes.\nShould have: low-stock email alerts.\n\n## Scope\n- Customer data in a managed PostgreSQL database\n- Inventory API for 40 stores\n"), "tarun")
+	s, by, err := a.SuggestRequirements(context.Background(), e.ID)
+	if err != nil || by != "rules" {
+		t.Fatalf("%v %s", err, by)
+	}
+	var got []string
+	for _, x := range s {
+		got = append(got, x.Priority+":"+x.Title)
+	}
+	want := "must:Nightly stock import|must:Store managers see stock within 15 minutes|should:Low-stock email alerts|must:Inventory API for 40 stores"
+	if strings.Join(got, "|") != want {
+		t.Fatalf("got %q", got)
+	}
+	f := &fakeOllama{replies: []string{`Here: [{"title":"Stock within 15 minutes","priority":"must","acceptance":["15 minutes"],"source":"greenleaf.md"},{"title":"99.99% uptime","priority":"must","source":"greenleaf.md"}]`}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a.LLM = Ollama{URL: srv.URL, Model: "llama3.1:8b"}
+	s, by, _ = a.SuggestRequirements(context.Background(), e.ID)
+	if by != "llama3.1:8b" || len(s) != 1 || s[0].Title != "Stock within 15 minutes" {
+		t.Fatalf("%s %+v", by, s)
+	}
+}

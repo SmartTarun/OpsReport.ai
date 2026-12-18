@@ -41,8 +41,9 @@ func TestClientDeck_BrandSignOffRequestAndScopeReview(t *testing.T) {
 		t.Fatalf("logo %q %v", typ, err)
 	}
 
-	// One sample requirement is delivered: the customer is waiting.
-	if got, n, err := s.RequestSignOff(e.ID, "maya"); err != nil || n != 1 || got.SignOffRequestedAt == nil {
+	// One sample requirement is delivered and the scope is not agreed yet:
+	// two things wait for the customer.
+	if got, n, err := s.RequestSignOff(e.ID, "maya"); err != nil || n != 2 || got.SignOffRequestedAt == nil {
 		t.Fatalf("request %d %v", n, err)
 	}
 	empty, _ := s.Create(Engagement{Name: "Empty", Customer: "Nobody"}, "maya")
@@ -127,5 +128,18 @@ func TestIDs_CountPerKind(t *testing.T) {
 	r2, _ := s.AddRequirement(e.ID, Requirement{Title: "two", Priority: "must"}, "maya")
 	if r1.ID != "req-0001" || r2.ID != "req-0002" {
 		t.Fatalf("ids %s %s", r1.ID, r2.ID)
+	}
+}
+
+// The readiness deck's cut-over slide takes the steps from the plan's
+// cut-over section, without Markdown marks.
+func TestPlanSection(t *testing.T) {
+	plan := "# Go-live plan\n\n**Customer:** Northbank  \n\n## Cutover steps\n\n1. Promote to **qa**; gates re-checked.\n2. Promote to **prod**.\n\n## Rollback\n\nRestore the last known-good release.\n"
+	got := planSection(plan, "cut-?over|cutover")
+	if len(got) != 2 || got[0] != "Promote to qa; gates re-checked." || got[1] != "Promote to prod." {
+		t.Fatalf("%q", got)
+	}
+	if rb := planSection(plan, "rollback"); len(rb) != 1 || rb[0] != "Restore the last known-good release." {
+		t.Fatalf("%q", rb)
 	}
 }
