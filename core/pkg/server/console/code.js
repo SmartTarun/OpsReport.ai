@@ -41,7 +41,6 @@ function workspace(full, ref) {
 }
 
 const NAV = [["files", "Files", "▤"], ["commits", "Commits", "◷"], ["pushes", "Pushes", "⇪"], ["branches", "Branches", "⑂"], ["tags", "Tags", "⌂"], ["pipelines", "Pipelines", "▶"]];
-const SOON = [["Pull requests", "Slice 1c"], ["Security scans", "Slice 1c"], ["Review stats", "Slice 1c"]];
 
 async function viewCode(owner, name, query) {
   const q = new URLSearchParams(query || "");
@@ -54,8 +53,7 @@ async function viewCode(owner, name, query) {
   const side = h("aside", { class: "rnav" },
     h("div", { class: "rnav-title" }, h("span", { class: "mute small" }, repo.owner + " /"), h("b", {}, repo.name)),
     ...NAV.map(([k, label, icon]) => h("a", { href: link({ view: k }), class: view === k ? "on" : "" }, h("span", { class: "ico" }, icon), label)),
-    h("div", { class: "rnav-sep" }, "Coming next"),
-    ...SOON.map(([label, when_]) => h("span", { class: "soon", title: when_ }, label)));
+  );
   const body = h("section", { class: "rbody" });
   document.getElementById("main").className = "wide";
   document.getElementById("main").replaceChildren(h("div", { class: "rlayout" }, side, body));

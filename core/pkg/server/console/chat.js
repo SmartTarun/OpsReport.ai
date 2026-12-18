@@ -16,7 +16,7 @@ function mountChat() {
   icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
   path.setAttribute("d", "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"); path.setAttribute("fill", "currentColor");
   icon.append(path);
-  const fab = h("button", { class: "chatfab", type: "button", "aria-expanded": "false", "aria-controls": "chatpop", onclick: () => toggle(panel.hidden) }, icon, "Ask the assistant");
+  const fab = h("button", { class: "chatfab", type: "button", "aria-expanded": "false", "aria-controls": "chatpop", onclick: () => toggle(panel.hidden), title: "Ask the assistant", "aria-label": "Ask the assistant" }, icon, h("span", { class: "lbl" }, "Ask the assistant"));
   document.body.append(panel, fab);
 
   // show loads one engagement's conversation; a newer call wins.

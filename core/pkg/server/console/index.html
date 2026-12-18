@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Oprelease console</title>
+<title>Ops-release.ai console</title>
 <link rel="stylesheet" href="agent.css">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--mute:#5f6b7a;--line:#e3e7ec;--brand:#3b5bdb;--ok:#137333;--okbg:#e6f4ea;--warn:#a05a00;--warnbg:#fef3e0;--bad:#c5221f;--badbg:#fce8e6;--idle:#eef1f5}
@@ -35,7 +35,14 @@ a{color:var(--brand)}.mute{color:var(--mute)}.small{font-size:13px}.empty{color:
 pre{background:#0f1420;color:#d6deeb;padding:12px;border-radius:8px;overflow:auto;max-height:420px;font-size:12px}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#141a26;color:#fff;padding:10px 16px;border-radius:8px;display:none}
 .secret{background:#fff8db;border:1px solid #f0d36e;padding:10px;border-radius:8px;word-break:break-all}
-@media(max-width:700px){header{gap:10px;padding:0 12px}.who{display:none}main{padding:16px 12px 96px}}
+nav .navsignout{display:none}.menubtn{display:none;background:transparent;color:#fff;border:1px solid #3a4558;padding:5px 12px;margin-left:auto}
+@media(max-width:700px){header{gap:10px;padding:0 12px}.menubtn{display:inline-block}nav,.who{display:none}main{padding:16px 12px 96px}
+header.open nav{display:flex;flex-direction:column;position:absolute;top:52px;left:0;right:0;background:#141a26;padding:8px 12px;overflow:visible;box-shadow:0 8px 20px rgba(0,0,0,.3)}
+header.open nav a{padding:10px 12px}header.open nav .navsignout{display:block;border-top:1px solid #3a4558;margin-top:6px}
+table{display:block;overflow-x:auto;max-width:100%}
+.chatfab{padding:12px;border-radius:50%}.chatfab .lbl{display:none}}
+main.wide~.chatfab,main.xwide~.chatfab{padding:12px;border-radius:50%}main.wide~.chatfab .lbl,main.xwide~.chatfab .lbl{display:none}
+.card pre,.plan pre{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* code view */
 main.wide{padding:0}
@@ -173,7 +180,7 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 </style>
 </head>
 <body>
-<header><b>Op<span>release</span></b><nav id="nav"></nav><span class="who" id="who"></span></header>
+<header><b>Ops-release<span>.ai</span></b><nav id="nav"></nav><span class="who" id="who"></span></header>
 <main id="main"><p class="empty">Loading…</p></main>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>

@@ -60,7 +60,7 @@ async function viewHome() {
       h("div", {},
         h("div", { class: "card" }, h("b", {}, "Waiting on you"), todo.length ? h("div", { class: "todos" }, todo) : h("div", { class: "mute small", style: "margin-top:6px" }, "Nothing. Nice.")),
         h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Engagement assistant"), aiBadge(t.assistant)),
-          h("p", { class: "small mute" }, "Reads your customer documents, requirements and live delivery data. Runs on a local Llama model through Ollama: no data leaves this machine and there is no per-token cost."),
+          h("p", { class: "small mute" }, "Reads your customer documents, requirements and live delivery data. Runs on a local model through Ollama: no data leaves this machine and there is no per-token cost."),
           ...active.filter((e) => e.documents).slice(0, 2).map((e) => h("a", { class: "btn", style: "margin-right:6px", href: engHref(e.id, "assistant") }, `Ask about ${e.customer}`))),
         h("div", { class: "card" }, h("b", {}, "Latest deployments"), runs.length ? h("table", {}, ...runs) : h("div", { class: "mute small" }, "No deployments yet.")))));
 }
