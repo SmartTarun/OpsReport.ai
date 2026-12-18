@@ -144,23 +144,33 @@ func (p *prepared) logicalConfigRoots() map[string]string {
 // leases and state keys never collide across repositories or environments.
 // With an environment, terraform plan sees TF_VAR_environment.
 func (e *Engine) prepare(ctx context.Context, runID string, so source, commit, dir, label string) (*prepared, error) {
-	repo := so.namespace()
-	tok := ""
-	if so.Kind != SourceHosted {
-		var err error
-		if tok, err = e.token(ctx); err != nil {
-			return nil, fmt.Errorf("github token: %w", err)
-		}
-	}
 	src := filepath.Join(dir, "src")
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
-	if err := github.Checkout(ctx, e.c.GitBin, so.CloneURL, commit, src, tok); err != nil {
+	if err := e.checkout(ctx, so, commit, src); err != nil {
 		return nil, err
 	}
 	e.step(runID, label+"checkout", "ok", shortSHA(commit))
+	return e.prepareSrc(ctx, runID, so, commit, dir, label)
+}
 
+// checkout checks out commit into src.
+func (e *Engine) checkout(ctx context.Context, so source, commit, src string) error {
+	tok := ""
+	if so.Kind != SourceHosted {
+		var err error
+		if tok, err = e.token(ctx); err != nil {
+			return fmt.Errorf("github token: %w", err)
+		}
+	}
+	return github.Checkout(ctx, e.c.GitBin, so.CloneURL, commit, src, tok)
+}
+
+// prepareSrc is prepare for a commit already checked out in dir/src.
+func (e *Engine) prepareSrc(ctx context.Context, runID string, so source, commit, dir, label string) (*prepared, error) {
+	repo := so.namespace()
+	src := filepath.Join(dir, "src")
 	spec, health, fp, err := e.specs(src, dir, so.Environment, so.Repo)
 	if err != nil {
 		return nil, err

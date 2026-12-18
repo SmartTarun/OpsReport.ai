@@ -90,6 +90,9 @@ type Run struct {
 	ConfigRoots  map[string]string     `json:"configRootHashes,omitempty"` // logical workspace -> config root hash
 	Policies     []PolicySummary       `json:"policies,omitempty"`
 	Pipeline     string                `json:"pipeline,omitempty"` // .oprelease.yml, or "" for oprelease.json
+	Kind         string                `json:"kind,omitempty"`     // infra | app (pipeline kind)
+	Package      *PackageSummary       `json:"package,omitempty"`  // application pipelines: the build output
+	Locks        []LockEvent           `json:"locks,omitempty"`    // state and deploy lock events, in order
 	Cost         *cost.Report          `json:"cost,omitempty"`
 	Preflight    *preflight.Report     `json:"preflight,omitempty"`
 	Applies      []ApplySummary        `json:"applies,omitempty"`
