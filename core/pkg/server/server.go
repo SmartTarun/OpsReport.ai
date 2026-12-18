@@ -39,6 +39,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/ghlogin"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
@@ -73,10 +74,15 @@ type Options struct {
 	Assistant   *assistant.Assistant // engagement assistant (nil = off)
 	Reindex     func()               // asks the graph indexer for a pass (optional)
 
-	AISettings *llm.Store        // which model answers, with its key (nil = off)
-	AIDefault  *llm.Config       // the model used when nothing is saved (nil = none), for the form
-	Agent      *codeagent.Engine // coding agent in the repository editor (nil = off)
-	Proposals  *codeagent.Store  // agent changes waiting for a signed sign-off
+	AISettings *llm.Store  // which model answers, with its key (nil = off)
+	AIDefault  *llm.Config // the model used when nothing is saved (nil = none), for the form
+	// GitHub sign-in for GitHub Copilot: each person connects their own
+	// account. Device is nil when no GitHub app is set up; people can still
+	// paste a fine-grained token. GitHubAPI defaults to https://api.github.com.
+	GitHubDevice *ghlogin.Device
+	GitHubAPI    string
+	Agent        *codeagent.Engine // coding agent in the repository editor (nil = off)
+	Proposals    *codeagent.Store  // agent changes waiting for a signed sign-off
 
 	Roles Roles // customer and admin accounts; everyone else is on the delivery team
 }
@@ -115,6 +121,7 @@ func Handler(o Options) http.Handler {
 	o.registerEngagements(mux)
 	o.registerDashboard(mux)
 	o.registerAISettings(mux)
+	o.registerCopilot(mux)
 	o.registerAgent(mux)
 	mux.HandleFunc("GET /{$}", o.landing)
 	mux.HandleFunc("GET /runs", o.runsPage)

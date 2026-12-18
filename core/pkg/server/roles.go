@@ -1,6 +1,8 @@
 package server
 
 import (
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
+
 	"fmt"
 	"net/http"
 	"regexp"
@@ -55,12 +57,21 @@ var teamReads = regexp.MustCompile(`^/api/(repos|modules|runs|tokens|pipeline|ai
 var engagementPath = regexp.MustCompile(`^/api/engagements/([^/]+)`)
 
 // adminWrites change the server for everyone.
-var adminWrites = regexp.MustCompile(`^/api/ai/settings$`)
+var adminWrites = regexp.MustCompile(`^/api/(ai/settings|engagements/[^/]+/copilot)$`)
 
 // guard enforces Roles on API writes. It runs after authentication.
 func (o Options) guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who := login(r)
+		// Who is asking, and about which engagement, for AI providers that
+		// act as the person (GitHub Copilot) and per-engagement AI policy.
+		c := llm.Caller{Login: who}
+		if m := engagementPath.FindStringSubmatch(r.URL.Path); m != nil {
+			c.Engagement = m[1]
+		} else if q := r.URL.Query().Get("engagement"); q != "" {
+			c.Engagement = q // e.g. the assistant status shown on an engagement page
+		}
+		r = r.WithContext(llm.WithCaller(r.Context(), c))
 		// A customer account reaches only the engagements it is invited to.
 		// Others answer as if they did not exist.
 		if m := engagementPath.FindStringSubmatch(r.URL.Path); m != nil && m[1] != "sample" && o.Roles.Customer(who) && o.Engagements != nil {

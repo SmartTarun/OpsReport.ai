@@ -70,10 +70,31 @@ type and are billed to your account.
 |---|---|---|
 | `OPRELEASE_AI_URL` | `http://localhost:11434` | Ollama address of the default model |
 | `OPRELEASE_AI_MODEL` | `llama3.1:8b` | Default model; `off` for none |
-| `OPRELEASE_SECRETS_KEY` | generated | Encrypts stored provider keys |
+| `OPRELEASE_SECRETS_KEY` | generated | Encrypts stored provider keys and GitHub tokens |
+| `OPRELEASE_GITHUB_CLIENT_ID` | none | Your OAuth app or GitHub App (device flow on) for "Sign in with GitHub"; without it people paste a fine-grained token |
+| `OPRELEASE_GITHUB_SCOPE` | `read:user` | Scope asked by an OAuth app (a GitHub App takes none) |
+| `OPRELEASE_GITHUB_URL`, `OPRELEASE_GITHUB_API` | github.com | GitHub Enterprise addresses |
 
 A code model such as `qwen2.5-coder:7b` gives better edits and completions
 than a general one of the same size.
+
+## GitHub Copilot
+
+Teams that already pay for GitHub Copilot can use it instead of a local
+model, with no new AI bill: pick "GitHub Copilot" as the provider and run the
+Copilot bridge next to the server (`bridges/copilot`, see its README). Each
+person then connects their own GitHub account under Settings, Your GitHub
+Copilot, and the assistant and the coding agent answer under that person's
+Copilot licence. Nobody shares a key.
+
+- Someone who has not connected GitHub gets the server's local model.
+- An admin can turn Copilot off for one engagement ("Turn Copilot off here"
+  on its Assistant tab); that engagement's questions then stay with the local
+  model, for customers whose documents must not leave the network.
+- GitHub tokens are encrypted like provider keys and never returned. Connect,
+  disconnect and policy changes are in the AI audit file.
+- Copilot needs internet access and GitHub; keep Ollama for offline and
+  air-gapped installs.
 
 ## API
 
@@ -81,6 +102,8 @@ All routes need a session; writes need `Content-Type: application/json` and
 `X-Requested-With: oprelease`.
 
 - `GET /api/ai/providers`, `GET|PUT|DELETE /api/ai/settings`, `POST /api/ai/settings/test`
+- `GET|DELETE /api/ai/copilot`, `POST /api/ai/copilot/token`, `POST /api/ai/copilot/device`,
+  `POST /api/ai/copilot/device/poll`, `PUT /api/engagements/{id}/copilot` (admins)
 - Under `/api/repos/{owner}/{name}/agent/`: `GET status`, `POST ask`,
   `POST complete`, `POST edit`, `POST generate`, `GET|POST proposals`,
   `POST proposals/{id}/signoff`, `POST proposals/{id}/apply`
