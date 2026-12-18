@@ -82,7 +82,8 @@ var (
 	reWAF      = regexp.MustCompile(`(?i)\b(waf|web application firewall|rate[- ]limit(ing|ed)?|ddos|abusive)\b`)
 	reEncrypt  = regexp.MustCompile(`(?i)\b(encrypt(ed|ion)?|kms|aes-?256)\b`)
 	reBudget   = regexp.MustCompile(`(?i)budget[^0-9$€£]{0,40}(?:usd|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k\b|thousand)?`)
-	reLatency  = regexp.MustCompile(`(?i)(?:p9[59]|latency)[^0-9]{0,30}([0-9]+(?:\.[0-9]+)?)\s*(ms|milliseconds|s|seconds)\b`)
+	reLatency  = regexp.MustCompile(`(?i)(p9[059]|latency)[^0-9]{0,30}([0-9]+(?:\.[0-9]+)?)\s*(ms|milliseconds|s|seconds)\b`)
+	reRegion   = regexp.MustCompile(`\b((?:us|eu|ap|ca|sa|me|af|il)-(?:north|south|east|west|central|northeast|southeast|northwest|southwest)-[1-9])\b`)
 	reErrRate  = regexp.MustCompile(`(?i)error[- ]rate[^0-9]{0,30}([0-9]+(?:\.[0-9]+)?)\s*%`)
 	reURL      = regexp.MustCompile(`https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:/[A-Za-z0-9._/-]*)?`)
 	reYAML     = regexp.MustCompile("(?s)```(?:ya?ml)?\\s*\\n(.*?)```")
@@ -98,6 +99,8 @@ type plan struct {
 	waf      bool
 	encrypt  bool
 	budget   float64
+	region   string
+	pct      string  // latency percentile: p90, p95 or p99
 	latency  float64 // seconds
 	errRate  float64 // fraction
 	url      string
@@ -123,12 +126,19 @@ func (a *Assistant) derive(ctx context.Context, e engagements.Engagement, c corp
 		p.budget = v
 		note("budget", reBudget)
 	}
+	if m := c.find(reRegion); m != nil {
+		p.region = m[1]
+		note("region", reRegion)
+	}
 	if m := c.find(reLatency); m != nil {
-		v, _ := strconv.ParseFloat(m[1], 64)
-		if strings.HasPrefix(strings.ToLower(m[2]), "m") {
+		v, _ := strconv.ParseFloat(m[2], 64)
+		if strings.HasPrefix(strings.ToLower(m[3]), "m") {
 			v /= 1000
 		}
-		p.latency = v
+		p.latency, p.pct = v, "p95"
+		if strings.HasPrefix(strings.ToLower(m[1]), "p") {
+			p.pct = strings.ToLower(m[1])
+		}
 		note("latency", reLatency)
 	}
 	if m := c.find(reErrRate); m != nil {
@@ -183,7 +193,11 @@ func (a *Assistant) rulesPipeline(e engagements.Engagement, p plan) string {
 	}
 	fmt.Fprintf(&b, "# Drafted by the Oprelease assistant for %s (%s) from the engagement's\n# business requirements and documents. Review, then sign off to commit.\n", e.Customer, e.Name)
 	fmt.Fprintf(&b, "version: 1\nname: %s\n\ntrigger:\n  branches: [main]\n  paths: [\"infra/**\", \"policies/**\", \".oprelease.yml\"]\n\n", p.name)
-	b.WriteString("variables:\n  region: us-east-1\n")
+	if p.region != "" {
+		fmt.Fprintf(&b, "variables:\n  region: %s%s\n", p.region, comment(p.cites["region"]))
+	} else {
+		b.WriteString("variables:\n  region: us-east-1               # not in the documents: set the customer's region\n")
+	}
 	fmt.Fprintf(&b, "  tags: {customer: %q, engagement: %q}\n\n", e.Customer, e.ID)
 	if len(p.mods) > 0 {
 		b.WriteString("modules:                         # predefined modules (Modules page)\n")
@@ -234,8 +248,9 @@ func (a *Assistant) rulesPipeline(e engagements.Engagement, p plan) string {
 			p.errRate*100, comment(p.cites["errrate"]), p.errRate)
 	}
 	if p.latency > 0 {
-		fmt.Fprintf(&b, "    - name: p95 latency under %gms%s\n      type: prometheus\n      url: http://prometheus.monitoring:9090\n      query: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))\n      max: %g\n",
-			round(p.latency*1000), comment(p.cites["latency"]), p.latency)
+		q := map[string]string{"p90": "0.90", "p95": "0.95", "p99": "0.99"}[p.pct]
+		fmt.Fprintf(&b, "    - name: %s latency under %gms%s\n      type: prometheus\n      url: http://prometheus.monitoring:9090\n      query: histogram_quantile(%s, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))\n      max: %g\n",
+			p.pct, round(p.latency*1000), comment(p.cites["latency"]), q, p.latency)
 	}
 	return b.String()
 }
@@ -267,6 +282,56 @@ func validate(content string, catalog map[string]bool) []string {
 		}
 	}
 	return ps
+}
+
+// facts are what a pipeline draft must carry from the documents: the text
+// the file must contain, and how to say it to a person.
+func (p plan) facts() [][3]string {
+	var out [][3]string // {must contain, found as, cited from}
+	cite := func(k string) string { return strings.Join(p.cites[k], ", ") }
+	if p.region != "" {
+		out = append(out, [3]string{"region: " + p.region, "Region " + p.region, cite("region")})
+	}
+	if p.budget > 0 {
+		out = append(out, [3]string{fmt.Sprintf("monthlyLimit: %g", round(p.budget)), "Monthly budget " + thousands(round(p.budget)), cite("budget")})
+	}
+	if p.latency > 0 {
+		out = append(out, [3]string{fmt.Sprintf("max: %g", p.latency), fmt.Sprintf("%s latency under %gms", p.pct, round(p.latency*1000)), cite("latency")})
+	}
+	return out
+}
+
+// checks compares the final file with the facts of the documents.
+func (p plan) checks(content string) []string {
+	var out []string
+	for _, f := range p.facts() {
+		if strings.Contains(content, f[0]) {
+			out = append(out, f[1]+" from "+f[2])
+		} else {
+			out = append(out, "Differs from the documents: "+f[1]+" ("+f[2]+") is not in the draft")
+		}
+	}
+	if p.region == "" {
+		out = append(out, "Not in the documents: the AWS region. The draft uses us-east-1 until you set it.")
+	}
+	if p.budget == 0 {
+		out = append(out, "Not in the documents: a monthly budget, so there is no cost gate.")
+	}
+	if p.url == "" {
+		out = append(out, "Not in the documents: the service health URL. Replace the placeholder before go-live.")
+	}
+	return out
+}
+
+// factProblems are the documents' facts a model's file left out or changed.
+func (p plan) factProblems(y string) []string {
+	var out []string
+	for _, f := range p.facts() {
+		if !strings.Contains(y, f[0]) {
+			out = append(out, "keep `"+f[0]+"`: it comes from "+f[2])
+		}
+	}
+	return out
 }
 
 func (p plan) sources() []string {
@@ -318,6 +383,7 @@ func (a *Assistant) DraftPipeline(ctx context.Context, eid, repo, by string) (en
 	return a.Eng.AddDeliverable(engagements.Deliverable{
 		EngagementID: eid, Kind: "pipeline", Title: "Pipeline for " + e.Name, Content: content,
 		Repo: repo, Path: ".oprelease.yml", Problems: validate(content, catalog), GeneratedBy: gen, Sources: p.sources(),
+		Checks: p.checks(content),
 	}, by)
 }
 
@@ -331,14 +397,23 @@ func (a *Assistant) modelPipeline(ctx context.Context, e engagements.Engagement,
 		mods = append(mods, n)
 	}
 	sort.Strings(mods)
+	keep := "none"
+	if fs := p.facts(); len(fs) > 0 {
+		var k []string
+		for _, f := range fs {
+			k = append(k, "`"+f[0]+"`")
+		}
+		keep = strings.Join(k, ", ")
+	}
 	prompt := fmt.Sprintf(`Write an Oprelease pipeline file (.oprelease.yml) for the customer engagement %q (%s).
 Business requirements:
 %s
 Available predefined modules: %s.
+Facts from the customer's documents that must stay exactly as written: %s.
 Start from this valid draft and improve it so that it covers the requirements. Keep the same schema: only the keys used in the draft are allowed, policies must keep at least one security and one network rule, module versions must be exact.
 Reply with the complete file in one yaml code block and nothing else.
 
-%s`, e.Name, e.Customer, reqs.String(), strings.Join(mods, ", "), "```yaml\n"+starter+"```")
+%s`, e.Name, e.Customer, reqs.String(), strings.Join(mods, ", "), keep, "```yaml\n"+starter+"```")
 	msgs := []ChatMessage{{Role: "system", Content: "You write Oprelease pipeline files. Reply with one yaml code block."}, {Role: "user", Content: prompt}}
 	for try := 0; try < 2; try++ {
 		out, err := a.LLM.Chat(ctx, msgs)
@@ -349,7 +424,7 @@ Reply with the complete file in one yaml code block and nothing else.
 		if m := reYAML.FindStringSubmatch(out); m != nil {
 			y = m[1]
 		}
-		ps := validate(y, catalog)
+		ps := append(validate(y, catalog), p.factProblems(y)...)
 		if len(ps) == 0 {
 			return y, true
 		}
@@ -456,4 +531,21 @@ func (a *Assistant) DraftGoLivePlan(ctx context.Context, eid, by string) (engage
 		EngagementID: eid, Kind: "golive-plan", Title: "Go-live plan for " + e.Name, Content: content,
 		Path: "docs/go-live-plan.md", GeneratedBy: gen, Sources: src,
 	}, by)
+}
+
+// thousands writes 12500 as 12,500.
+func thousands(v float64) string {
+	s := strconv.FormatFloat(v, 'f', -1, 64)
+	whole, frac, _ := strings.Cut(s, ".")
+	var b strings.Builder
+	for i, c := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	if frac != "" {
+		b.WriteString("." + frac)
+	}
+	return b.String()
 }

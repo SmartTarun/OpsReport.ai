@@ -36,15 +36,18 @@ func engCode(err error) int {
 // engagementCard is an engagement with the counts the FDE home shows.
 type engagementCard struct {
 	engagements.Engagement
-	DaysToGoLive     *int `json:"daysToGoLive,omitempty"`
-	Documents        int  `json:"documents"`
-	Requirements     int  `json:"requirements"`
-	SignedOff        int  `json:"signedOff"`
-	MustOpen         int  `json:"mustOpen"`
-	DraftDeliverable int  `json:"draftDeliverables"`
-	AwaitingApproval int  `json:"awaitingApproval"`
-	AwaitingCustomer int  `json:"awaitingCustomer"` // delivered, not yet signed off
-	Decks            int  `json:"decks"`
+	DaysToGoLive     *int                   `json:"daysToGoLive,omitempty"`
+	Documents        int                    `json:"documents"`
+	Requirements     int                    `json:"requirements"`
+	SignedOff        int                    `json:"signedOff"`
+	MustOpen         int                    `json:"mustOpen"`
+	DraftDeliverable int                    `json:"draftDeliverables"`
+	AwaitingApproval int                    `json:"awaitingApproval"`
+	AwaitingCustomer int                    `json:"awaitingCustomer"` // delivered, not yet signed off
+	Decks            int                    `json:"decks"`
+	Proposed         int                    `json:"proposed"` // requirements not yet agreed
+	Unsent           int                    `json:"unsent"`   // delivered since the team last asked the customer
+	Scope            engagements.ScopeState `json:"scope"`
 }
 
 func (o Options) card(e engagements.Engagement, now time.Time) engagementCard {
@@ -55,10 +58,19 @@ func (o Options) card(e engagements.Engagement, now time.Time) engagementCard {
 		c.DaysToGoLive = &d
 	}
 	reqs := es.Requirements(e.ID)
-	c.AwaitingCustomer = len(engagements.AwaitingCustomer(reqs))
+	for _, r := range engagements.AwaitingCustomer(reqs) {
+		c.AwaitingCustomer++
+		if e.SignOffRequestedAt == nil || r.UpdatedAt.After(*e.SignOffRequestedAt) {
+			c.Unsent++
+		}
+	}
 	c.Decks = len(es.Decks(e.ID))
+	c.Scope = es.Scope(e.ID)
 	for _, r := range reqs {
 		c.Requirements++
+		if r.Status == "proposed" {
+			c.Proposed++
+		}
 		if r.Status == "signed-off" {
 			c.SignedOff++
 		}
@@ -114,7 +126,9 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 	api("GET /api/engagements", func(w http.ResponseWriter, r *http.Request) {
 		out := []engagementCard{}
 		for _, e := range es.List() {
-			out = append(out, o.card(e, now()))
+			if o.sees(login(r), e) {
+				out = append(out, o.card(e, now()))
+			}
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
@@ -124,6 +138,10 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			return
 		}
 		in.Sample = false // only POST /api/engagements/sample makes the sample
+		if err := o.checkSponsors(in.Sponsors); err != nil {
+			fail(w, err)
+			return
+		}
 		e, err := es.Create(in, login(r))
 		if err != nil {
 			fail(w, err)
@@ -159,6 +177,10 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 	api("PUT /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var in engagements.Engagement
 		if !decode(w, r, &in) {
+			return
+		}
+		if err := o.checkSponsors(in.Sponsors); err != nil {
+			fail(w, err)
 			return
 		}
 		e, err := es.Update(r.PathValue("id"), in, login(r))
@@ -409,6 +431,24 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		o.reindex()
 		writeJSON(w, http.StatusOK, q)
 	})
+	// The customer agrees (or sends back) the whole scope in one signed decision.
+	api("POST /api/engagements/{id}/scope/signoff", func(w http.ResponseWriter, r *http.Request) {
+		var in signIn
+		if !decode(w, r, &in) {
+			return
+		}
+		if !validText(in.Comment, 2000) {
+			writeJSON(w, http.StatusBadRequest, errBody("comment must be valid text up to 2000 bytes"))
+			return
+		}
+		e, err := es.SignOffScope(r.PathValue("id"), login(r), in.Decision, in.Comment)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, o.card(e, now()))
+	})
 
 	// Assistant.
 	as := o.Assistant
@@ -448,6 +488,19 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 
 	// Deliverables: drafted by the assistant, signed off by a person, then
 	// committed to a branch of the hosted repository for review.
+	// Requirements the documents imply, for the team to accept into the scope.
+	api("POST /api/engagements/{id}/requirements/suggest", func(w http.ResponseWriter, r *http.Request) {
+		if as == nil {
+			writeJSON(w, http.StatusServiceUnavailable, errBody("the assistant is turned off"))
+			return
+		}
+		s, by, err := as.SuggestRequirements(r.Context(), r.PathValue("id"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"suggestions": s, "by": by})
+	})
 	api("GET /api/engagements/{id}/deliverables", func(w http.ResponseWriter, r *http.Request) {
 		if e, ok := eng(w, r); ok {
 			writeJSON(w, http.StatusOK, es.Deliverables(e.ID))
@@ -554,6 +607,51 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 
 	// Evidence pack: signed sign-offs re-verified, approvals of the
 	// engagement's deployments, and the audit trail.
+	// Merge a committed draft into the default branch: one commit that writes
+	// the signed file there, which starts a release like any push.
+	api("POST /api/engagements/{id}/deliverables/{did}/merge", func(w http.ResponseWriter, r *http.Request) {
+		e, ok := eng(w, r)
+		if !ok {
+			return
+		}
+		rp := o.Repos
+		if rp == nil {
+			writeJSON(w, http.StatusServiceUnavailable, errBody("built-in repositories are turned off"))
+			return
+		}
+		d, err := es.Merge(e.ID, r.PathValue("did"), login(r), func(d engagements.Deliverable) (string, error) {
+			full := d.Repo
+			if full == "" && len(e.Repos) > 0 {
+				full = e.Repos[0]
+			}
+			owner, name, ok := strings.Cut(full, "/")
+			if !ok {
+				return "", fmt.Errorf("%w: the engagement has no hosted repository", engagements.ErrInvalid)
+			}
+			repo, err := rp.Get(r.Context(), owner, name)
+			if err != nil {
+				return "", err
+			}
+			parent := ""
+			if bs, err := rp.Branches(r.Context(), owner, name); err == nil {
+				for _, b := range bs {
+					if b.Name == repo.DefaultBranch {
+						parent = b.Commit
+					}
+				}
+			}
+			return rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: repo.DefaultBranch, Parent: parent, Author: login(r),
+				Message: fmt.Sprintf("Merge %s: %s\n\nReviewed on branch %s (commit %s), signed off by %s, merged by %s.\nContent digest: %s",
+					d.AppliedBranch, d.Title, d.AppliedBranch, d.AppliedCommit, d.SignOff.By, login(r), d.Digest),
+				Writes: map[string]string{d.Path: d.Content}})
+		})
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		o.reindex()
+		writeJSON(w, http.StatusOK, d)
+	})
 	api("GET /api/engagements/{id}/evidence", func(w http.ResponseWriter, r *http.Request) {
 		ev, err := es.Evidence(r.PathValue("id"))
 		if err != nil {
@@ -592,13 +690,15 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 	api("GET /api/fde/today", func(w http.ResponseWriter, r *http.Request) {
 		cards := []engagementCard{}
 		for _, e := range es.List() {
-			cards = append(cards, o.card(e, now()))
+			if o.sees(login(r), e) {
+				cards = append(cards, o.card(e, now()))
+			}
 		}
 		out := map[string]any{"engagements": cards, "approvals": []lifecycle.InboxItem{}, "runs": []pipeline.Run{}}
 		if o.Lifecycle != nil {
-			out["approvals"] = o.Lifecycle.Inbox(login(r))
+			out["approvals"] = o.inbox(login(r))
 		}
-		if o.Engine != nil {
+		if o.Engine != nil && !o.Roles.Customer(login(r)) {
 			runs := o.Engine.Store().List()
 			sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
 			if len(runs) > 6 {

@@ -16,6 +16,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/approval"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/gitserver"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -56,11 +57,24 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 		static.ServeHTTP(w, r)
 	})))
 
+	// People: display names, and for the delivery team the customer accounts
+	// it can invite as an engagement's sponsors.
+	api("GET /api/people", func(w http.ResponseWriter, r *http.Request) {
+		names := o.Roles.Names
+		if names == nil {
+			names = map[string]string{}
+		}
+		out := map[string]any{"names": names, "customers": []string{}}
+		if !o.Roles.Customer(login(r)) && o.Roles.Customers != nil {
+			out["customers"] = o.Roles.Customers
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
 	api("GET /api/features", func(w http.ResponseWriter, r *http.Request) {
 		who := login(r)
 		writeJSON(w, http.StatusOK, map[string]bool{"customer": o.Roles.Customer(who), "admin": o.Roles.Admin(who), "lifecycles": o.Lifecycle != nil, "repos": o.Repos != nil, "graph": o.Graph != nil, "modules": o.Modules != nil,
 			"engagements": o.Engagements != nil, "assistant": o.Assistant != nil,
-			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil})
+			"agent": o.Agent != nil && o.Repos != nil, "aiSettings": o.AISettings != nil, "customerAccounts": len(o.Roles.Customers) > 0})
 	})
 
 	if lc := o.Lifecycle; lc != nil {
@@ -90,7 +104,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
 		})
-		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, lc.Inbox(login(r))) })
+		api("GET /api/approvals", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, o.inbox(login(r))) })
 		api("POST /api/deployments/{id}/decision", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Decision approval.Decision `json:"decision"`
@@ -126,17 +140,7 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, out)
 		})
 		api("GET /api/audit", func(w http.ResponseWriter, r *http.Request) {
-			es, err := lc.Audit()
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
-				return
-			}
-			verr := lc.VerifyAudit()
-			out := map[string]any{"entries": es, "verified": verr == nil}
-			if verr != nil {
-				out["error"] = verr.Error()
-			}
-			writeJSON(w, http.StatusOK, out)
+			writeJSON(w, http.StatusOK, o.auditView(login(r)))
 		})
 	}
 
@@ -395,4 +399,89 @@ func gitCode(err error) int {
 		return http.StatusRequestEntityTooLarge
 	}
 	return http.StatusInternalServerError
+}
+
+// inbox is the approvals inbox of login. A customer account sees only the
+// deployments of repositories that deliver its engagements.
+func (o Options) inbox(who string) []lifecycle.InboxItem {
+	items := o.Lifecycle.Inbox(who)
+	if !o.Roles.Customer(who) {
+		return items
+	}
+	mine := o.customerRepos(who)
+	out := []lifecycle.InboxItem{}
+	for _, it := range items {
+		if mine[strings.TrimPrefix(it.Deployment.Repo, gitserver.SourcePrefix)] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// customerRepos are the repositories of the engagements a customer account
+// is invited to.
+func (o Options) customerRepos(who string) map[string]bool {
+	mine := map[string]bool{}
+	if o.Engagements == nil {
+		return mine
+	}
+	for _, e := range o.Engagements.List() {
+		if e.Invited(who) {
+			for _, r := range e.Repos {
+				mine[r] = true
+			}
+		}
+	}
+	return mine
+}
+
+// auditTrail is one hash-chained journal as the Audit trail page shows it.
+type auditTrail struct {
+	Entries  []journal.Entry `json:"entries"`
+	Verified bool            `json:"verified"`
+	Error    string          `json:"error,omitempty"`
+}
+
+// auditView is both audit journals: the engagement journal (scope,
+// documents, sign-offs) and the release journal (releases, approvals,
+// deployments). A customer account sees only the entries of its own
+// engagements.
+func (o Options) auditView(who string) map[string]any {
+	customer := o.Roles.Customer(who)
+	out := map[string]any{}
+	if es := o.Engagements; es != nil {
+		t := auditTrail{Entries: []journal.Entry{}}
+		all, err := es.Audit("")
+		if err != nil {
+			t.Error = err.Error()
+		}
+		for _, e := range all {
+			if customer {
+				g, ok := es.Get(e.Detail["engagement"])
+				if !ok || !g.Invited(who) {
+					continue
+				}
+			}
+			t.Entries = append(t.Entries, e)
+		}
+		if verr := es.VerifyAudit(); verr != nil {
+			t.Error = verr.Error()
+		}
+		t.Verified = t.Error == ""
+		out["engagements"] = t
+	}
+	if lc := o.Lifecycle; lc != nil && !customer {
+		t := auditTrail{Entries: []journal.Entry{}}
+		es, err := lc.Audit()
+		if err != nil {
+			t.Error = err.Error()
+		}
+		t.Entries = append(t.Entries, es...)
+		if verr := lc.VerifyAudit(); verr != nil {
+			t.Error = verr.Error()
+		}
+		t.Verified = t.Error == ""
+		out["releases"] = t
+	}
+	return out
 }

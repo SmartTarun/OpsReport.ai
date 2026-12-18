@@ -27,10 +27,10 @@ async function viewExplorer(query) {
   const search = h("input", { type: "search", placeholder: "Search any record: customer, engagement, requirement, repo, release, person…", value: q.get("q") || "", class: "grow" });
   const form = h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); location.hash = exHref({ ...(q.get("type") ? { type: q.get("type") } : {}), q: search.value }); } },
     search, h("button", { class: "primary" }, "Search"),
-    h("button", { type: "button", onclick: async () => { const r = await api("/api/graph/sync", { method: "POST", body: {} }); toast(`Re-indexed: ${r.stats.applied} change(s)`); route(); } }, "Re-index"));
+    h("button", { type: "button", onclick: async () => { const r = await api("/api/graph/sync", { method: "POST", body: {} }); toast(`Brought up to date: ${r.stats.applied} change(s)`); route(); } }, "Bring up to date"));
   const chain = h("div", { class: "row small" },
     h("span", { class: "chip " + (verify.valid ? "succeeded" : "failed") }, verify.valid ? "history chain verified" : "history chain BROKEN"),
-    h("span", { class: "mute" }, `${verify.events} events · embedded SQLite · read model of the signed records`));
+    h("span", { class: "mute" }, `${verify.events} events · built from the signed records, on this server`));
 
   let body;
   if (q.get("id")) body = await objectPanel(q.get("type"), q.get("id"), schema);

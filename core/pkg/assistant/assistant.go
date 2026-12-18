@@ -57,7 +57,8 @@ const systemPrompt = `You are the Oprelease engagement assistant for a Forward D
 You help deliver one customer engagement: you answer questions about the customer's documents, business requirements and the live delivery status.
 Rules:
 - Use plain business language a customer stakeholder understands (customer, engagement, business requirement, deliverable, go-live, sign-off, compliance evidence). Explain technical terms briefly.
-- Answer only from the CONTEXT below. If the context does not contain the answer, say so and suggest which document or requirement is missing.
+- Answer only from the CONTEXT below. If the context does not contain the answer, say "The documents do not state this" and suggest which document or requirement is missing. Never guess a figure, date, target or name.
+- Copy figures exactly as the CONTEXT writes them (for example "5 minutes", "12,500 USD").
 - Cite sources inline with their labels, for example [D1] for a document passage, [R2] for a requirement and [L1] for live delivery data.
 - Be concise: a short answer first, then up to five bullet points.
 - You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Oprelease. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
@@ -66,6 +67,17 @@ var (
 	draftPipelineRE = regexp.MustCompile(`(?i)\b(draft|generate|create|write|build|propose|make)\b.*\b(pipeline|\.?oprelease\.ya?ml|yaml)\b`)
 	draftPlanRE     = regexp.MustCompile(`(?i)\b(draft|generate|create|write|build|propose|make|prepare)\b.*\b(go-?live|cut-?over|release|launch|rollout)\s+plan\b`)
 )
+
+// WarmUp asks the model for one word so that it is loaded in memory before
+// the first real question. It does nothing without a model.
+func (a *Assistant) WarmUp(ctx context.Context) {
+	if a == nil || a.LLM == nil || a.Status(ctx).Mode != "model" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	_, _ = a.LLM.Chat(ctx, []ChatMessage{{Role: "user", Content: "Reply with OK."}})
+}
 
 // Intent classifies a question: "pipeline", "golive-plan" or "" (question).
 func Intent(q string) string {
@@ -144,6 +156,22 @@ func (g grounding) render(e engagements.Engagement) string {
 
 func (a *Assistant) ground(e engagements.Engagement, q string) grounding {
 	hits := a.Eng.Search(e.ID, q, 6)
+	// Few matches: add the opening passages of the documents, so a short
+	// statement of work is in view even when the question uses other words.
+	if len(hits) < 3 {
+		have := map[string]bool{}
+		for _, h := range hits {
+			have[fmt.Sprint(h.Ref, "/", h.N)] = true
+		}
+		for _, c := range a.Eng.Chunks(e.ID) {
+			if len(hits) >= 3 {
+				break
+			}
+			if c.Kind == "doc" && !have[fmt.Sprint(c.Ref, "/", c.N)] {
+				hits = append(hits, engagements.Hit{Chunk: c})
+			}
+		}
+	}
 	for i := range hits {
 		hits[i].Label = fmt.Sprintf("D%d", i+1)
 	}
@@ -199,12 +227,75 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 		msgs = append(msgs, ChatMessage{Role: "user", Content: question})
 		text, err := a.LLM.Chat(ctx, msgs)
 		if err == nil && text != "" {
+			// Every number in an answer must be in the context or the
+			// question. If not, ask once more; if the model still invents
+			// figures, say which ones plainly under the answer.
+			known := g.render(e) + "\n" + question
+			if bad := ungrounded(text, known); len(bad) > 0 {
+				retry := append(msgs, ChatMessage{Role: "assistant", Content: text},
+					ChatMessage{Role: "user", Content: "These figures are not in the CONTEXT: " + strings.Join(bad, ", ") +
+						". Answer again using only figures written in the CONTEXT, with the label of each source. If the CONTEXT does not give the figure, say that the documents do not state it."})
+				if t2, err := a.LLM.Chat(ctx, retry); err == nil && t2 != "" {
+					text = t2
+				}
+				if bad = ungrounded(text, known); len(bad) > 0 {
+					text += "\n\nCheck before relying on this: " + strings.Join(bad, ", ") + " is not written in the documents or the scope."
+				}
+			}
 			msg.Text, msg.Mode = text, a.LLM.Name()
 			return a.Eng.AppendMessage(eid, msg)
 		}
 	}
 	msg.Text, msg.Mode = offlineAnswer(e, question, g), "offline"
 	return a.Eng.AppendMessage(eid, msg)
+}
+
+var (
+	numberRE   = regexp.MustCompile(`\d[\d,]*(?:\.\d+)?`)
+	figureRE   = regexp.MustCompile(`(\d[\d,]*(?:\.\d+)?)(?:\s*(%|[A-Za-z]+))?`)
+	listMarkRE = regexp.MustCompile(`(?m)^\s*\d+[.)]\s`)
+	measureRE  = regexp.MustCompile(`^(%|minute|hour|day|week|month|year|second|m|h|ms|gb|tb|usd|eur|gbp|percent|region|az|zone|replica|node|instance)$`)
+)
+
+// ungrounded lists the figures in answer that appear nowhere in known (the
+// context and the question). Citation labels and list numbers are left out.
+// A one-digit figure counts only with its unit ("1 hour"), because single
+// digits appear everywhere in labels and dates.
+func ungrounded(answer, known string) []string {
+	norm := func(s string) string {
+		return strings.TrimSuffix(strings.ReplaceAll(strings.TrimRight(s, ","), ",", ""), ".0")
+	}
+	unit := func(u string) string { return strings.TrimSuffix(strings.ToLower(u), "s") }
+	have := map[string]bool{}
+	for _, n := range numberRE.FindAllString(known, -1) {
+		have[norm(n)] = true
+	}
+	pairs := map[string]bool{}
+	for _, m := range figureRE.FindAllStringSubmatch(known, -1) {
+		pairs[norm(m[1])+" "+unit(m[2])] = true
+	}
+	answer = listMarkRE.ReplaceAllString(citeRE.ReplaceAllString(answer, ""), "")
+	seen := map[string]bool{}
+	out := []string{}
+	for _, m := range figureRE.FindAllStringSubmatch(answer, -1) {
+		k, u := norm(m[1]), unit(m[2])
+		ok := pairs[k+" "+u]
+		if len(k) > 1 {
+			ok = ok || have[k]
+		} else if !measureRE.MatchString(u) {
+			ok = true // a bare digit, or a digit that is not a measure
+		}
+		show := strings.TrimRight(m[1], ",")
+		if measureRE.MatchString(u) {
+			show = strings.TrimSpace(strings.TrimRight(m[0], ","))
+		}
+		if ok || seen[show] {
+			continue
+		}
+		seen[show] = true
+		out = append(out, show)
+	}
+	return out
 }
 
 func draftReply(d engagements.Deliverable) string {

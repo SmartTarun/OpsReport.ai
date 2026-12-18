@@ -182,12 +182,9 @@ func TestConsole_PromotionWithSignedApprovals(t *testing.T) {
 	if code := c.call("bob", "POST", "/api/releases/"+rel.ID+"/promote", map[string]string{"environment": "prod"}, &e); code != 409 {
 		t.Fatalf("out-of-order promotion: %d %v", code, e)
 	}
-	var audit struct {
-		Verified bool `json:"verified"`
-		Entries  []any
-	}
+	var audit struct{ Releases auditTrail }
 	c.call("bob", "GET", "/api/audit", nil, &audit)
-	if !audit.Verified || len(audit.Entries) < 4 {
+	if !audit.Releases.Verified || len(audit.Releases.Entries) < 4 {
 		t.Fatalf("%+v", audit)
 	}
 }

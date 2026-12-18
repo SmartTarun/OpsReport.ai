@@ -56,7 +56,7 @@ func TestRoles_CustomerAndAdmin(t *testing.T) {
 
 	// What a customer may do: ask, and give the customer's sign-off.
 	var e engagements.Engagement
-	if code := c.call("alice", "POST", "/api/engagements", map[string]any{"name": "Orders", "customer": "Acme"}, &e); code != 201 {
+	if code := c.call("alice", "POST", "/api/engagements", map[string]any{"name": "Orders", "customer": "Acme", "sponsors": []string{"bob"}}, &e); code != 201 {
 		t.Fatalf("create %d", code)
 	}
 	var q engagements.Requirement
@@ -93,6 +93,113 @@ func TestRoles_CustomerCannotReadTeamPages(t *testing.T) {
 	for _, p := range []string{"/api/engagements", "/api/approvals", "/api/audit", "/api/fde/today"} {
 		if code := c.call("bob", "GET", p, nil, nil); code == http.StatusForbidden {
 			t.Errorf("customer GET %s refused", p)
+		}
+	}
+}
+
+// A customer account sees only the engagements it is invited to, by every
+// route: list, home, the engagement itself, its records, the map and the
+// audit trail. The delivery team still sees everything.
+func TestRoles_CustomerSeesOnlyInvitedEngagements(t *testing.T) {
+	c := setupConsoleWith(t, func(o *Options) { o.Roles = Roles{Customers: []string{"bob", "dana"}} })
+	c.auth.AllowedLogins = append(c.auth.AllowedLogins, "dana")
+	var mine, theirs engagements.Engagement
+	if code := c.call("alice", "POST", "/api/engagements", map[string]any{"name": "Orders", "customer": "Acme", "sponsors": []string{"bob"}}, &mine); code != 201 {
+		t.Fatalf("create %d", code)
+	}
+	if code := c.call("alice", "POST", "/api/engagements", map[string]any{"name": "Payments", "customer": "Northbank", "sponsors": []string{"dana"}}, &theirs); code != 201 {
+		t.Fatalf("create %d", code)
+	}
+	// Only customer accounts can be sponsors.
+	if code := c.call("alice", "POST", "/api/engagements", map[string]any{"name": "X", "customer": "Y", "sponsors": []string{"carol"}}, nil); code != http.StatusBadRequest {
+		t.Fatalf("non-customer sponsor accepted: %d", code)
+	}
+	var q engagements.Requirement
+	c.call("alice", "POST", "/api/engagements/"+theirs.ID+"/requirements", map[string]any{"title": "Card payments", "priority": "must"}, &q)
+	q.Status = "delivered"
+	c.call("alice", "PUT", "/api/engagements/"+theirs.ID+"/requirements/"+q.ID, q, &q)
+
+	// A delivered item counts as unsent until the team asks the customer.
+	var tc engagementCard
+	if c.call("alice", "GET", "/api/engagements/"+theirs.ID, nil, &tc); tc.Unsent != 1 || tc.AwaitingCustomer != 1 {
+		t.Fatalf("before asking: unsent %d awaiting %d", tc.Unsent, tc.AwaitingCustomer)
+	}
+	c.call("alice", "POST", "/api/engagements/"+theirs.ID+"/signoff-request", map[string]string{}, nil)
+	if c.call("alice", "GET", "/api/engagements/"+theirs.ID, nil, &tc); tc.Unsent != 0 || tc.AwaitingCustomer != 1 {
+		t.Fatalf("after asking: unsent %d awaiting %d", tc.Unsent, tc.AwaitingCustomer)
+	}
+	var list []engagementCard
+	c.call("bob", "GET", "/api/engagements", nil, &list)
+	if len(list) != 1 || list[0].ID != mine.ID {
+		t.Fatalf("customer list = %+v", list)
+	}
+	var today struct{ Engagements []engagementCard }
+	c.call("bob", "GET", "/api/fde/today", nil, &today)
+	if len(today.Engagements) != 1 || today.Engagements[0].ID != mine.ID {
+		t.Fatalf("customer home = %+v", today.Engagements)
+	}
+	c.call("alice", "GET", "/api/engagements", nil, &list)
+	if len(list) != 2 {
+		t.Fatalf("team sees %d engagements", len(list))
+	}
+	for _, p := range []string{"", "/documents", "/requirements", "/decks", "/evidence", "/chat", "/deliverables"} {
+		if code := c.call("bob", "GET", "/api/engagements/"+theirs.ID+p, nil, nil); code != http.StatusNotFound {
+			t.Errorf("customer GET other engagement%s = %d, want 404", p, code)
+		}
+		if code := c.call("dana", "GET", "/api/engagements/"+theirs.ID+p, nil, nil); code != http.StatusOK {
+			t.Errorf("sponsor GET own engagement%s = %d", p, code)
+		}
+	}
+	if code := c.call("bob", "POST", "/api/engagements/"+theirs.ID+"/requirements/"+q.ID+"/signoff", map[string]string{"decision": "approve"}, nil); code != http.StatusNotFound {
+		t.Fatalf("customer signed another customer's requirement: %d", code)
+	}
+	if code := c.call("bob", "POST", "/api/engagements/"+theirs.ID+"/chat", map[string]string{"question": "budget?"}, nil); code != http.StatusNotFound {
+		t.Fatalf("customer asked about another engagement: %d", code)
+	}
+	if code := c.call("dana", "POST", "/api/engagements/"+theirs.ID+"/requirements/"+q.ID+"/signoff", map[string]string{"decision": "approve"}, nil); code != http.StatusOK {
+		t.Fatalf("sponsor sign-off: %d", code)
+	}
+	// The sponsor agrees the scope; another customer and the team cannot.
+	if code := c.call("bob", "POST", "/api/engagements/"+theirs.ID+"/scope/signoff", map[string]string{"decision": "approve"}, nil); code != http.StatusNotFound {
+		t.Fatalf("other customer agreed the scope: %d", code)
+	}
+	if code := c.call("alice", "POST", "/api/engagements/"+theirs.ID+"/scope/signoff", map[string]string{"decision": "approve"}, nil); code != http.StatusForbidden {
+		t.Fatalf("team agreed its own scope: %d", code)
+	}
+	var card engagementCard
+	if code := c.call("dana", "POST", "/api/engagements/"+theirs.ID+"/scope/signoff", map[string]string{"decision": "approve"}, &card); code != http.StatusOK || !card.Scope.Agreed {
+		t.Fatalf("sponsor scope agreement: %d %+v", code, card.Scope)
+	}
+	// Removing a sponsor takes the engagement away from them.
+	theirs.Sponsors = []string{}
+	if code := c.call("alice", "PUT", "/api/engagements/"+theirs.ID, theirs, nil); code != 200 {
+		t.Fatalf("update %d", code)
+	}
+	if code := c.call("dana", "GET", "/api/engagements/"+theirs.ID, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("removed sponsor still sees the engagement: %d", code)
+	}
+	// The audit trail never answers null, and a customer sees only its own entries.
+	var audit struct {
+		Engagements auditTrail
+		Releases    *auditTrail
+	}
+	c.call("bob", "GET", "/api/audit", nil, &audit)
+	if audit.Releases != nil || !audit.Engagements.Verified {
+		t.Fatalf("customer audit %+v", audit)
+	}
+	for _, e := range audit.Engagements.Entries {
+		if e.Detail["engagement"] != mine.ID {
+			t.Fatalf("customer audit shows %v", e.Detail)
+		}
+	}
+	audit.Releases = nil
+	c.call("alice", "GET", "/api/audit", nil, &audit)
+	if audit.Releases == nil || audit.Releases.Entries == nil {
+		t.Fatalf("team audit has no release journal: %+v", audit.Releases)
+	}
+	for _, p := range []string{"/api/releases", "/api/environments", "/api/graph/objects?type=engagement"} {
+		if code := c.call("bob", "GET", p, nil, nil); code != http.StatusForbidden {
+			t.Errorf("customer GET %s = %d, want 403", p, code)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/graph"
 )
 
@@ -101,6 +102,21 @@ func (o Options) registerGraph(mux *http.ServeMux) {
 	})
 	api("GET /api/graph/lineage", func(w http.ResponseWriter, r *http.Request) {
 		depth, _ := strconv.Atoi(r.URL.Query().Get("depth"))
+		// A customer account sees only the direct records of an engagement it
+		// is invited to: one step out, so the walk never reaches another
+		// customer's engagement through a shared person or repository.
+		if who := login(r); o.Roles.Customer(who) {
+			q := r.URL.Query()
+			e, ok := engagements.Engagement{}, false
+			if o.Engagements != nil && q.Get("type") == "engagement" {
+				e, ok = o.Engagements.Get(q.Get("id"))
+			}
+			if !ok || !e.Invited(who) {
+				writeJSON(w, http.StatusNotFound, errBody("no such engagement"))
+				return
+			}
+			depth = 1
+		}
 		sub, err := g.Lineage(r.Context(), ref(r), depth, 0)
 		if err != nil {
 			fail(w, err)

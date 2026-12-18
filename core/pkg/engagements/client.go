@@ -119,11 +119,14 @@ func AwaitingCustomer(reqs []Requirement) []Requirement {
 	return out
 }
 
-// RequestSignOff records that the team asked the customer to sign off the
-// delivered scope. The customer sees it on their Home; nothing is sent
+// RequestSignOff records that the team asked the customer to agree the
+// scope or sign off delivered work. The customer sees it on their Home; nothing is sent
 // outside the server.
 func (s *Service) RequestSignOff(eid, by string) (Engagement, int, error) {
 	waiting := len(AwaitingCustomer(s.Requirements(eid)))
+	if s.Scope(eid).Pending {
+		waiting++ // the scope itself waits for the customer's agreement
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.d.Engagements[eid]
@@ -131,7 +134,7 @@ func (s *Service) RequestSignOff(eid, by string) (Engagement, int, error) {
 		return Engagement{}, 0, ErrNotFound
 	}
 	if waiting == 0 {
-		return *e, 0, fmt.Errorf("%w: nothing is waiting for the customer: set a requirement to delivered first", ErrState)
+		return *e, 0, fmt.Errorf("%w: nothing is waiting for the customer: add the scope, or set a requirement to delivered", ErrState)
 	}
 	now := s.now().UTC()
 	e.SignOffRequestedAt = &now

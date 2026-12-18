@@ -301,7 +301,7 @@ func run() error {
 	// and the engagement assistant.
 	// Roles: customer sponsors only read, ask and sign off; admins change
 	// server-wide settings. Everyone else allowed in is the delivery team.
-	opts.Roles = server.Roles{Customers: splitList(env("OPRELEASE_CUSTOMERS", "")), Admins: splitList(env("OPRELEASE_ADMINS", ""))}
+	opts.Roles = server.Roles{Customers: splitList(env("OPRELEASE_CUSTOMERS", "")), Admins: splitList(env("OPRELEASE_ADMINS", "")), Names: server.ParseNames(env("OPRELEASE_PEOPLE", ""))}
 	if env("OPRELEASE_ENGAGEMENTS", "true") == "true" {
 		es, err := engagements.Open(filepath.Join(dataDir, "engagements"), signer, trust)
 		if err != nil {
@@ -322,6 +322,8 @@ func run() error {
 		}
 		opts.Engagements = es
 		opts.Assistant = &assistant.Assistant{Eng: es, LLM: model, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: schemaURL}
+		// Load the local model now, so the first question does not wait for it.
+		go opts.Assistant.WarmUp(context.Background())
 	}
 	// Release graph: an embedded SQLite read model (no extra service to run,
 	// works air-gapped). The systems of record stay authoritative.

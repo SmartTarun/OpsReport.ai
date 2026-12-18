@@ -1,4 +1,4 @@
-// Dashboard: every customer engagement's user stories, agreements, waiting
+// Dashboard: every customer engagement's requirements, sign-offs, waiting
 // approvals and cost on one page. Read only; each item opens the page where
 // it is worked on. Uses h(), api(), page(), short(), when() from app.js and
 // engHref(), stageChip(), golive(), kpi() from fde.js.
@@ -20,18 +20,18 @@ function dashStories(b) {
   // Unfinished must-haves first, finished stories last.
   const rank = (s) => (s.status === "signed-off" ? 10 : 0) + ["must", "should", "could"].indexOf(s.priority);
   const list = b.stories.slice().sort((x, y) => rank(x) - rank(y));
-  return h("section", {}, dhead("User stories", n, engHref(b.id, "requirements"), n > DASH_ROWS ? `See all ${n}` : "Open"),
+  return h("section", {}, dhead("Requirements", n, engHref(b.id, "requirements"), n > DASH_ROWS ? `See all ${n}` : "Open"),
     n ? [h("div", { class: "sbar", role: "img", "aria-label": used.map(([k, l]) => `${b.storyCounts[k]} ${l}`).join(", ") },
       ...used.map(([k]) => h("i", { class: "s-" + k, style: `flex:${b.storyCounts[k]}` }))),
     h("div", { class: "skey" }, ...used.map(([k, l]) => h("span", {}, h("i", { class: "s-" + k }), `${b.storyCounts[k]} ${l}`))),
     ...list.slice(0, DASH_ROWS).map((s) => ditem(engHref(b.id, "requirements"), s.title, (STORY_STATUS.find(([k]) => k === s.status) || [0, s.status])[1],
       h("span", { class: "chip pri-" + s.priority }, s.priority)))]
-      : h("div", { class: "mute small" }, "No stories yet."));
+      : h("div", { class: "mute small" }, "No requirements yet."));
 }
 
 function dashAgreements(b) {
   const n = b.agreements.length;
-  return h("section", {}, dhead("Agreements", n, engHref(b.id, "evidence"), n > DASH_ROWS ? "See all sign-offs" : "Evidence"),
+  return h("section", {}, dhead("Signed documents and sign-offs", n, engHref(b.id, "evidence"), n > DASH_ROWS ? "See all sign-offs" : "Evidence"),
     b.agreements.some((a) => a.kind === "sow") ? null : h("div", { class: "small mute", style: "margin-bottom:6px" }, "No statement of work uploaded. ", h("a", { href: engHref(b.id, "documents") }, "Add it")),
     ...b.agreements.slice(0, DASH_ROWS).map((a) => {
       const [label, cls] = AGREEMENT_STATE[a.state] || [a.state, ""], [kind, tab] = AGREEMENT_KIND[a.kind];
@@ -67,9 +67,9 @@ async function viewDashboard() {
     const sum = (f) => list.reduce((n, b) => n + f(b), 0);
     const stories = sum((b) => b.stories.length), invalid = sum((b) => b.agreementCounts.invalid);
     body.replaceChildren(
-      h("div", { class: "kpis" }, kpi(`${sum((b) => b.storyCounts["signed-off"])} of ${stories}`, "stories signed off"),
-        kpi(sum((b) => b.mustOpen), "must-have stories not delivered"),
-        kpi(sum((b) => b.agreementCounts.waiting), "agreements waiting for sign-off"),
+      h("div", { class: "kpis" }, kpi(`${sum((b) => b.storyCounts["signed-off"])} of ${stories}`, "requirements signed off"),
+        kpi(sum((b) => b.mustOpen), "must-haves not delivered"),
+        kpi(sum((b) => b.agreementCounts.waiting), "sign-offs waiting for the customer"),
         invalid ? kpi(invalid, "signatures invalid") : null,
         kpi(sum((b) => b.approvals.length), "deployment approvals waiting", features.lifecycles ? "#/approvals" : null),
         kpi(sum((b) => b.costs.filter((c) => c.limit && c.monthly > c.limit).length), "environments over budget")),
@@ -79,7 +79,7 @@ async function viewDashboard() {
       list.length ? "" : h("div", { class: "card empty" }, "No active engagements. ", h("a", { href: "#/engagements?new=1" }, "Create one")),
       closed ? h("p", { class: "small mute" }, `${plural(closed, "closed engagement is", "closed engagements are")} not shown. `, h("a", { href: "#/engagements" }, "See all engagements")) : "");
   };
-  page("Dashboard", "User stories, agreements, approvals and cost for every customer engagement.",
+  page("Dashboard", "Requirements, sign-offs, approvals and cost for every customer engagement.",
     customers.length > 1 ? h("div", { class: "row", style: "margin-bottom:12px" }, h("label", { class: "small mute" }, "Customer ", pick)) : "", body);
   draw();
 }

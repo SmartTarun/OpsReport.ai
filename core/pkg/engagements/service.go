@@ -51,14 +51,20 @@ type Engagement struct {
 	Repos        []string `json:"repos"`            // repositories delivering it (owner/name)
 	Environments []string `json:"environments"`     // e.g. dev, qa, prod
 	Team         []string `json:"team"`
-	Sample       bool     `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
-	Brand        *Brand   `json:"brand,omitempty"`  // the customer's look, for client decks
+	// Sponsors are the customer accounts invited to this engagement. A
+	// customer account sees only the engagements that list it (and the
+	// sample, which holds made-up data).
+	Sponsors []string `json:"sponsors"`
+	Sample   bool     `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
+	Brand    *Brand   `json:"brand,omitempty"`  // the customer's look, for client decks
 	// SignOffRequestedAt is when the team last asked the customer to sign off
 	// delivered scope.
 	SignOffRequestedAt *time.Time `json:"signOffRequestedAt,omitempty"`
-	CreatedBy          string     `json:"createdBy"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	UpdatedAt          time.Time  `json:"updatedAt"`
+	// ScopeSignOff is the customer's signed decision on the whole scope.
+	ScopeSignOff *SignOff  `json:"scopeSignOff,omitempty"`
+	CreatedBy    string    `json:"createdBy"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // Document is an uploaded customer or project document.
@@ -103,23 +109,28 @@ type Requirement struct {
 
 // Deliverable is work the assistant drafted for sign-off.
 type Deliverable struct {
-	ID            string    `json:"id"`
-	EngagementID  string    `json:"engagementId"`
-	Kind          string    `json:"kind"` // pipeline | golive-plan
-	Title         string    `json:"title"`
-	Content       string    `json:"content"`
-	Digest        string    `json:"digest"`
-	Repo          string    `json:"repo,omitempty"` // pipeline: target repository
-	Path          string    `json:"path,omitempty"`
-	Problems      []string  `json:"problems,omitempty"` // validation problems; must be empty to sign off
-	Status        string    `json:"status"`             // draft | signed-off | rejected | applied
-	GeneratedBy   string    `json:"generatedBy"`        // model name, or "rules"
-	Sources       []string  `json:"sources,omitempty"`  // requirement and document ids used
+	ID           string   `json:"id"`
+	EngagementID string   `json:"engagementId"`
+	Kind         string   `json:"kind"` // pipeline | golive-plan
+	Title        string   `json:"title"`
+	Content      string   `json:"content"`
+	Digest       string   `json:"digest"`
+	Repo         string   `json:"repo,omitempty"` // pipeline: target repository
+	Path         string   `json:"path,omitempty"`
+	Problems     []string `json:"problems,omitempty"` // validation problems; must be empty to sign off
+	Status       string   `json:"status"`             // draft | signed-off | rejected | applied | merged
+	GeneratedBy  string   `json:"generatedBy"`        // model name, or "rules"
+	Sources      []string `json:"sources,omitempty"`  // requirement and document ids used
+	// Checks say which facts the draft took from the documents, and which
+	// it could not find there (lines starting "Not in the documents").
+	Checks        []string  `json:"checks,omitempty"`
 	RequestedBy   string    `json:"requestedBy"`
 	CreatedAt     time.Time `json:"createdAt"`
 	SignOff       *SignOff  `json:"signOff,omitempty"`
 	AppliedBranch string    `json:"appliedBranch,omitempty"`
 	AppliedCommit string    `json:"appliedCommit,omitempty"`
+	MergedCommit  string    `json:"mergedCommit,omitempty"` // on the default branch
+	MergedBy      string    `json:"mergedBy,omitempty"`
 }
 
 // Message is one chat turn.
@@ -283,7 +294,21 @@ func (e *Engagement) validate() error {
 			return bad("team member " + m + " is not a valid login")
 		}
 	}
+	for _, m := range e.Sponsors {
+		if !loginRE.MatchString(m) {
+			return bad("customer sponsor " + m + " is not a valid login")
+		}
+		if slices.Contains(e.Team, m) {
+			return bad(m + " is on the delivery team, so they cannot also be the customer's sponsor")
+		}
+	}
 	return nil
+}
+
+// Invited reports whether the customer account login may see this
+// engagement: it is one of its sponsors, or this is the sample.
+func (e Engagement) Invited(login string) bool {
+	return e.Sample || slices.Contains(e.Sponsors, login)
 }
 
 // Create adds an engagement; by joins its team.
@@ -294,7 +319,7 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 		e.Stage = "discovery"
 	}
 	// Set by their own calls (SetBrand, SetLogo, RequestSignOff), never here.
-	e.Brand, e.SignOffRequestedAt = nil, nil
+	e.Brand, e.SignOffRequestedAt, e.ScopeSignOff = nil, nil, nil
 	if e.ID == "" {
 		e.ID = Slug(e.Customer + " " + e.Name)
 	}
@@ -307,7 +332,7 @@ func (s *Service) Create(e Engagement, by string) (Engagement, error) {
 	if !slices.Contains(e.Team, by) {
 		e.Team = append([]string{by}, e.Team...)
 	}
-	e.Repos, e.Environments = nonNil(e.Repos), nonNil(e.Environments)
+	e.Repos, e.Environments, e.Sponsors = nonNil(e.Repos), nonNil(e.Environments), nonNil(e.Sponsors)
 	if err := e.validate(); err != nil {
 		return e, err
 	}
@@ -354,6 +379,10 @@ func (s *Service) Update(id string, in Engagement, by string) (Engagement, error
 	next := *e
 	next.Name, next.Customer, next.Summary, next.Stage, next.GoLive = in.Name, in.Customer, in.Summary, in.Stage, in.GoLive
 	next.Repos, next.Environments, next.Team = nonNil(in.Repos), nonNil(in.Environments), nonNil(in.Team)
+	if in.Sponsors != nil { // a client that does not send sponsors keeps them
+		next.Sponsors = in.Sponsors
+	}
+	next.Sponsors = nonNil(next.Sponsors)
 	if err := next.validate(); err != nil {
 		return *e, err
 	}
@@ -362,15 +391,20 @@ func (s *Service) Update(id string, in Engagement, by string) (Engagement, error
 	}
 	next.UpdatedAt = s.now().UTC()
 	changed := e.Stage != next.Stage
+	sponsorsChanged := !slices.Equal(nonNil(e.Sponsors), next.Sponsors)
 	*e = next
 	if err := s.saveLocked(); err != nil {
 		return *e, err
 	}
 	d := map[string]string{"stage": e.Stage}
-	if changed {
+	switch {
+	case changed:
 		s.record("engagement.stage_changed", by, id, d)
-	} else {
+	case !sponsorsChanged:
 		s.record("engagement.updated", by, id, d)
+	}
+	if sponsorsChanged {
+		s.record("engagement.sponsors_changed", by, id, map[string]string{"sponsors": strings.Join(e.Sponsors, ",")})
 	}
 	return *e, nil
 }
@@ -675,6 +709,9 @@ func (s *Service) SignOffRequirement(eid, id, by, decision, comment string) (Req
 	if s.CustomerSignOff != nil && !s.CustomerSignOff(by) {
 		return *r, fmt.Errorf("%w: only the customer's sponsors can sign off requirements", ErrSelfSignOff)
 	}
+	if e := s.d.Engagements[eid]; s.CustomerSignOff != nil && (e == nil || !e.Invited(by)) {
+		return *r, fmt.Errorf("%w: %s is not a sponsor of this engagement; the delivery team invites the customer's sponsors on the overview", ErrSelfSignOff, by)
+	}
 	so, err := s.sign("requirement", id, eid, reqDigest(*r), by, decision, comment)
 	if err != nil {
 		return *r, err
@@ -800,6 +837,36 @@ func (s *Service) Apply(eid, id, by string, fn func(Deliverable) (branch, commit
 		return *d, err
 	}
 	s.record("deliverable.applied", by, eid, map[string]string{"deliverable": id, "branch": branch, "commit": commit})
+	return *d, nil
+}
+
+// Merge puts an applied deliverable on the repository's default branch, so
+// that it becomes a release. The signed content is checked once more first.
+func (s *Service) Merge(eid, id, by string, fn func(Deliverable) (commit string, err error)) (Deliverable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.dlvLocked(eid, id)
+	if err != nil {
+		return Deliverable{}, err
+	}
+	if d.Status != "applied" {
+		return *d, fmt.Errorf("%w: commit the signed-off draft for review first (status is %s)", ErrState, d.Status)
+	}
+	if digest([]byte(d.Content)) != d.Digest {
+		return *d, fmt.Errorf("%w: content changed after sign-off", ErrState)
+	}
+	if err := s.VerifySignOff(d.SignOff, "deliverable", id, eid, d.Digest); err != nil {
+		return *d, err
+	}
+	commit, err := fn(*d)
+	if err != nil {
+		return *d, err
+	}
+	d.Status, d.MergedCommit, d.MergedBy = "merged", commit, by
+	if err := s.saveLocked(); err != nil {
+		return *d, err
+	}
+	s.record("deliverable.merged", by, eid, map[string]string{"deliverable": id, "from": d.AppliedBranch, "commit": commit})
 	return *d, nil
 }
 

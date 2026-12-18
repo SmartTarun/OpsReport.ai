@@ -2,6 +2,7 @@ package engagements
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -336,16 +337,13 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 				l.kpis(300, [2]string{fmt.Sprintf("%d/%d", mustDone, len(must)), "must-haves delivered"}, [2]string{fmt.Sprint(signed), "items signed off"}, [2]string{fmt.Sprint(live), "environments live"})...)...)
 		l.tablePages("Where it runs today", "What is live in each environment, by version. Production changes are approved by the named approvers before they run.", "Nothing is deployed yet.", whereCols, whereHead, whereRows(in.Delivery))
 		steps := []deck.Para{}
-		for _, line := range strings.Split(plan, "\n") {
-			t := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#-*0123456789. "))
-			if t == "" || len(steps) >= 9 {
-				continue
+		for i, t := range planSection(plan, "cut-?over|cutover|steps on the day") {
+			if i < 7 {
+				steps = append(steps, bullet(fmt.Sprintf("%d. %s", i+1, clip(t, 150))))
 			}
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
-				steps = append(steps, head(clip(t, 80), l.primary))
-			} else {
-				steps = append(steps, bullet(clip(t, 110)))
-			}
+		}
+		if rb := planSection(plan, "rollback"); len(rb) > 0 {
+			steps = append(steps, head("If it goes wrong", l.primary), bullet(clip(rb[0], 160)))
 		}
 		if len(steps) == 0 {
 			steps = append(steps, deck.Para{Text: "The go-live plan is not drafted yet. Draft it in Ops-release.ai, then make this deck again.", Size: 18, Color: quiet})
@@ -407,3 +405,30 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 	d := l.finish(by, now, in.Notes)
 	return d, l.outline, nil
 }
+
+// planSection is the items under the headings of a Markdown plan that match
+// pattern (case ignored): each list item, or each paragraph, as plain text
+// without Markdown marks.
+func planSection(plan, pattern string) []string {
+	want := regexp.MustCompile(`(?i)^#+\s*(` + pattern + `)`)
+	in := false
+	out := []string{}
+	for _, line := range strings.Split(plan, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "#") {
+			in = want.MatchString(t)
+			continue
+		}
+		if !in || t == "" {
+			continue
+		}
+		t = strings.TrimSpace(listMarkRE.ReplaceAllString(t, ""))
+		t = strings.NewReplacer("**", "", "__", "", "`", "").Replace(t)
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+var listMarkRE = regexp.MustCompile(`^(\d+[.)]|[-*+])\s+(\[[ xX]\]\s+)?`)

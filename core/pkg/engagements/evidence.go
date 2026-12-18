@@ -8,7 +8,7 @@ import (
 
 // EvidenceItem is one signed business decision, re-verified.
 type EvidenceItem struct {
-	Kind     string    `json:"kind"` // requirement | deliverable
+	Kind     string    `json:"kind"` // scope | requirement | deliverable
 	ID       string    `json:"id"`
 	Title    string    `json:"title"`
 	Status   string    `json:"status"`
@@ -54,7 +54,11 @@ func (s *Service) Evidence(eid string) (Evidence, error) {
 		}
 		return it
 	}
-	for _, r := range s.Requirements(eid) {
+	reqs := s.Requirements(eid)
+	if e.ScopeSignOff != nil {
+		ev.SignOffs = append(ev.SignOffs, s.scopeEvidence(eid, reqs, e.ScopeSignOff))
+	}
+	for _, r := range reqs {
 		it := item("requirement", r.ID, r.Title, r.Status, reqDigest(r), r.SignOff)
 		if r.SignOff != nil {
 			ev.SignOffs = append(ev.SignOffs, it)

@@ -4,7 +4,9 @@
 "use strict";
 
 const $main = document.getElementById("main");
-let features = {}, me = "";
+let features = {}, me = "", people = { names: {}, customers: [] };
+// personName shows a login as the person's name, when the server knows it.
+const personName = (l) => (l && people.names && people.names[l]) || l || "";
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -39,23 +41,23 @@ function toast(msg) {
   t.textContent = msg; t.style.display = "block";
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), 3500);
 }
-function page(title, sub, ...body) { $main.replaceChildren(h("h1", {}, title), h("p", { class: "sub" }, sub), ...body); }
+function page(title, sub, ...body) { $main.replaceChildren(h("h1", {}, title), h("p", { class: "sub" }, sub), ...body.flat().filter((x) => x != null && x !== false)); }
 
 // ---------- Environments ----------
 async function viewEnvironments() {
-  if (!features.lifecycles) return page("Environments", "Lifecycles are not enabled on this server (set OPRELEASE_LIFECYCLE_FILE).");
+  if (!features.lifecycles) return page("Where things are", "Lifecycles are not enabled on this server (set OPRELEASE_LIFECYCLE_FILE).");
   const [cfg, ov] = await Promise.all([api("/api/environments"), api("/api/overview")]);
   const envInfo = Object.fromEntries(cfg.environments.map((e) => [e.name, e]));
   const lifecycles = h("div", { class: "card" }, h("b", {}, term("Release paths", "lifecycles")),
     ...cfg.lifecycles.map((l) => h("div", { class: "small", style: "margin-top:6px" },
       h("b", {}, l.name), cfg.default === l.name ? " (default): " : ": ",
       l.phases.map((p) => `${p}${envInfo[p].approvals ? ` [${envInfo[p].approvals} approval${envInfo[p].approvals > 1 ? "s" : ""}]` : " [auto]"}`).join("  →  "))));
-  if (!ov.length) return page("Environments", "What is live where. Push to a release branch to create the first release.", lifecycles,
+  if (!ov.length) return page("Where things are", "What is live where. Push to a release branch to create the first release.", lifecycles,
     h("div", { class: "card empty" }, "No releases yet."));
   const cards = ov.map((repo) => h("div", { class: "card" },
     h("div", { class: "row" }, h("b", { class: "grow" }, repoName(repo.repo)), h("span", { class: "mute small" }, "release path ", term(repo.lifecycle, "lifecycle"))),
     h("div", { class: "lane" }, repo.environments.map((es, i) => envCard(repo, es, repo.environments[i + 1], envInfo)))));
-  page("Environments", "What is live where. The same release, with the same verified configuration, moves left to right.", ...cards, lifecycles);
+  page("Where things are", "What is live where. The same release, with the same verified configuration, moves left to right.", ...cards, lifecycles);
 }
 
 function envCard(repo, es, next, envInfo) {
@@ -200,16 +202,25 @@ async function tokensCard() {
 
 // ---------- Audit ----------
 async function viewAudit() {
-  if (!features.lifecycles) return page("Audit trail", "Lifecycles are not enabled on this server.");
   const a = await api("/api/audit");
-  const rows = a.entries.slice().reverse().map((e) => h("tr", {}, h("td", { class: "small" }, e.seq), h("td", { class: "small" }, when(e.time)),
-    h("td", {}, chip(e.kind.split(".").pop()), " ", h("span", { class: "small" }, e.kind)), h("td", {}, (e.detail || {}).actor),
-    h("td", { class: "small" }, Object.entries(e.detail || {}).filter(([k, v]) => k !== "actor" && v).map(([k, v]) => `${k}=${/^sha256:/.test(v) ? short(v, 12) : String(v).slice(0, 60)}`).join("  ")),
-    h("td", {}, h("code", { class: "mute" }, short(e.hash, 10)))));
+  const words = { "engagement.created": "Engagement created", "engagement.updated": "Engagement changed", "engagement.stage_changed": "Stage changed",
+    "engagement.sponsors_changed": "Customer sponsors changed", "document.uploaded": "Document uploaded", "requirement.added": "Requirement added",
+    "requirement.updated": "Requirement changed", "requirement.signoff": "Customer sign-off", "deliverable.drafted": "Draft made",
+    "deliverable.signoff": "Draft signed off", "deliverable.applied": "Draft committed", "signoff.requested": "Sign-off requested", "deck.generated": "Presentation made", "engagement.logo_set": "Logo set", "scope.signoff": "Scope agreement", "deliverable.merged": "Draft merged", "engagement.template_set": "Template set", "engagement.brand_set": "Customer look set" };
+  const table = (t, title, intro) => {
+    const rows = (t.entries || []).slice().reverse().map((e) => h("tr", {}, h("td", { class: "small" }, e.seq), h("td", { class: "small" }, when(e.time)),
+      h("td", {}, words[e.kind] || e.kind), h("td", {}, personName((e.detail || {}).actor)),
+      h("td", { class: "small" }, Object.entries(e.detail || {}).filter(([k, v]) => k !== "actor" && v).map(([k, v]) => `${k}=${/^sha256:/.test(v) ? short(v, 12) : String(v).slice(0, 60)}`).join("  ")),
+      h("td", {}, h("code", { class: "mute" }, short(e.hash, 10)))));
+    return [h("h2", {}, title), h("p", { class: "sub" }, intro),
+      h("div", { class: "card row" }, h("span", { class: "chip " + (t.verified ? "succeeded" : "failed") }, t.verified ? "chain verified" : "chain BROKEN"),
+        h("span", { class: "mute" }, nItems((t.entries || []).length, "entry", "entries")), t.error ? h("span", { class: "chip failed" }, t.error) : null),
+      rows.length ? h("div", { class: "card tablewrap" }, h("table", {}, h("tr", {}, ...["#", "Time", "What happened", "Who", "Detail", "Seal"].map((x) => h("th", {}, x))), ...rows))
+        : h("div", { class: "card empty" }, "Nothing recorded yet.")];
+  };
   page("Audit trail", ["Entries are only ever added, and each one is ", term("sealed to the one before", "append-only, hash-chained journal"), ", so any edit, deletion or reordering is detected."],
-    h("div", { class: "card row" }, h("span", { class: "chip " + (a.verified ? "succeeded" : "failed") }, a.verified ? "chain verified" : "chain BROKEN"),
-      h("span", { class: "mute" }, `${a.entries.length} entries`), a.error ? h("span", { class: "chip failed" }, a.error) : null),
-    h("div", { class: "card" }, h("table", {}, h("tr", {}, ...["#", "Time", "Event", "Actor", "Detail", "Hash"].map((t) => h("th", {}, t))), ...rows)));
+    a.engagements ? table(a.engagements, "Engagements", "Scope, documents, drafts, presentations and every customer sign-off.") : null,
+    a.releases ? table(a.releases, "Releases and deployments", "Every release, approval and deployment.") : null);
 }
 
 // ---------- Shell ----------
@@ -281,7 +292,8 @@ async function route() {
 }
 (async () => {
   try { me = (await api("/api/me")).login; features = await api("/api/features"); } catch (e) { return; }
-  document.getElementById("who").replaceChildren(me, " ", h("button", { class: "signout", type: "button", onclick: signOut }, "Sign out"));
+  people = await api("/api/people").catch(() => people);
+  document.getElementById("who").replaceChildren(personName(me), " ", h("button", { class: "signout", type: "button", onclick: signOut }, "Sign out"));
   // Narrow screens: the menu opens from a button instead of scrolling out of sight.
   const head = document.querySelector("header");
   head.insertBefore(h("button", { class: "menubtn", type: "button", "aria-label": "Menu", "aria-controls": "nav",

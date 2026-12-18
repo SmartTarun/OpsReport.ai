@@ -68,6 +68,16 @@ func TestEngagementsAPI_FromRequirementsToSignedCommit(t *testing.T) {
 	if err != nil || !strings.Contains(string(blob), "monthlyLimit: 3000") {
 		t.Fatalf("committed file %v %s", err, blob)
 	}
+	// Merge puts the signed file on main; merging twice is refused.
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/deliverables/"+dl.ID+"/merge", map[string]string{}, &dl); code != 200 || dl.Status != "merged" || dl.MergedCommit == "" {
+		t.Fatalf("merge %d %+v", code, dl)
+	}
+	if blob, err := c.repos.Blob(ctx, "tarun", "payments-infra", "main", ".oprelease.yml"); err != nil || !strings.Contains(string(blob), "monthlyLimit: 3000") {
+		t.Fatalf("file on main %v %s", err, blob)
+	}
+	if code := c.call("tarun", "POST", "/api/engagements/"+e.ID+"/deliverables/"+dl.ID+"/merge", map[string]string{}, nil); code != http.StatusConflict {
+		t.Fatalf("merged twice: %d", code)
+	}
 	// Evidence pack and FDE home.
 	var ev struct {
 		Evidence engagements.Evidence
