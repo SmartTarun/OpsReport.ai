@@ -140,17 +140,6 @@ async function viewReleases() {
       : h("div", { class: "empty" }, "No releases yet.")));
 }
 
-// ---------- Runs ----------
-async function viewRuns() {
-  const runs = (await api("/api/runs")) || [];
-  const rows = runs.slice(0, 200).map((r) => h("tr", {}, h("td", { class: "mono small" }, short(r.id, 12)), h("td", { class: "nw" }, repoName(r.repo)),
-    h("td", {}, r.environment || "–"), h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)),
-    h("td", { class: "small" }, r.reason || ""), h("td", { class: "small mute nw" }, when(r.createdAt))));
-  page("Runs", "Every pipeline run: what ran, on which commit, and how it ended.",
-    h("div", { class: "card" }, runs.length ? h("table", {}, h("tr", {}, ...["Run", "Repository", "Environment", "Commit", "Status", "Why", "Started"].map((t) => h("th", {}, t))), ...rows)
-      : h("div", { class: "empty" }, "No runs yet.")));
-}
-
 async function viewRelease(id) {
   const { release: r, deployments } = await api("/api/releases/" + id);
   const byEnv = Object.fromEntries(r.phases.map((p) => [p, deployments.filter((d) => d.environment === p)]));
@@ -240,16 +229,17 @@ async function viewAudit() {
 // Navigation follows a Forward Deployed Engineer's day.
 const routes = [
   ["home", "Home", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
-  ["environments", "Where things are", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases], ["runs", "Runs", () => viewRuns()],
+  ["environments", "Where things are", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases], ["runs", "Pipelines", () => viewPipelines()],
   ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data explorer", () => viewExplorer("")], ["audit", "Audit trail", viewAudit],
+  ["databases", "Databases", () => viewDatabases([])], ["datadash", "Dashboards", () => viewDataDash("")],
 ];
-// The menu has six sections; a section with several pages shows them as
+// The menu has seven sections; a section with several pages shows them as
 // tabs at the top of each page.
 const SECTIONS = [
   ["Home", ["home"]], ["Engagements", ["engagements", "dashboard"]], ["Code", ["repos", "modules"]],
-  ["Releases", ["environments", "releases", "runs"]], ["Approvals", ["approvals"]], ["Admin", ["settings", "teams", "audit", "explorer"]],
+  ["Releases", ["environments", "releases", "runs"]], ["Approvals", ["approvals"]], ["Data", ["databases", "datadash"]], ["Admin", ["settings", "teams", "audit", "explorer"]],
 ];
-const pageOK = (k) => routes.some((r) => r[0] === k) && (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k)) && (k !== "teams" || features.rbac);
+const pageOK = (k) => routes.some((r) => r[0] === k) && (features.engagements || !["home", "dashboard", "engagements"].includes(k)) && (!features.customer || CUSTOMER_PAGES.includes(k)) && (k !== "teams" || features.rbac) && (!["databases", "datadash"].includes(k) || features.connections);
 const sectionOf = (k) => SECTIONS.find(([, pages]) => pages.includes(k));
 const routeLabel = (k) => (routes.find((r) => r[0] === k) || [k, k])[1];
 // Built-in repositories are stored as hosted:owner/name; people see owner/name.
@@ -295,11 +285,14 @@ async function route() {
     if (features.customer && sectionOf(top) && !CUSTOMER_PAGES.includes(top) && !(top === "releases" && parts[1]))
       return page("This page is for the delivery team", "Your account can see your engagements, what waits for your sign-off and the audit trail.", h("a", { class: "btn", href: "#/home" }, "Go to Home"));
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
+    else if (top === "runs" && parts[1]) await viewRun(parts[1]);
     else if (top === "engagements" && parts[1]) await viewEngagement(decodeURIComponent(parts[1]), parts[2]);
     else if (top === "engagements") await viewEngagements(query);
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);
     else if (top === "teams" && parts[1]) await viewTeams(decodeURIComponent(parts[1]));
     else if (top === "explorer") await viewExplorer(query);
+    else if (top === "databases") await viewDatabases(parts.slice(1));
+    else if (top === "datadash") await viewDataDash(query);
     else if (top === "modules") await viewModules(query);
     else if (routes.some((r) => r[0] === top)) await routes.find((r) => r[0] === top)[2]();
     else page("Page not found", "There is no page at this address. Use the menu above, or go back to the start.", h("a", { class: "btn", href: "#/" }, "Go to the start"));

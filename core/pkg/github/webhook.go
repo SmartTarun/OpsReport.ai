@@ -1,4 +1,4 @@
-// Package github is Oprelease's GitHub integration: webhook verification and
+// Package github is Ops-release.ai's GitHub integration: webhook verification and
 // push-event parsing, OAuth web login, GitHub App installation tokens, commit
 // statuses and token-authenticated checkout. Open core, standard library only.
 // BaseURL/APIURL are configurable for GitHub Enterprise Server and for tests.
@@ -50,7 +50,7 @@ func Sign(secret, body []byte) string {
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
 
-// PushEvent is the subset of the "push" webhook payload Oprelease uses.
+// PushEvent is the subset of the "push" webhook payload Ops-release.ai uses.
 type PushEvent struct {
 	Ref     string `json:"ref"`
 	Before  string `json:"before"`

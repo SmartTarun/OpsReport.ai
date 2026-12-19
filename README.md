@@ -1,4 +1,4 @@
-# Oprelease.ai
+# Ops-release.ai
 
 **The workspace for Forward Deployed Engineers.** One place to run a customer
 engagement from discovery to go-live: the customer's documents and business
@@ -7,6 +7,26 @@ infrastructure code and pipelines, signed deployments to every environment,
 and compliance evidence the customer's auditor accepts. Compliance is a
 cryptographic property of the release bundle, not a ticket in an external
 ITSM. Why FDEs: [docs/FDE.md](docs/FDE.md).
+
+## Clouds: AWS, Azure and Google Cloud
+
+Ops-release.ai deploys with standard Terraform, so a release can use the AWS,
+Azure (`azurerm`) or Google Cloud (`google`) provider, or several at once.
+Terraform runs with the server's environment, so provider credentials are set
+the usual way (`AWS_*`, `ARM_*`, `GOOGLE_*`). The signed approvals, the
+release path, the audit trail and the evidence pack are the same on every
+cloud.
+
+Some parts are AWS-only today:
+
+- Terraform state and locks are kept in an S3 bucket and a DynamoDB table (AWS, or an emulator such as LocalStack).
+- Monthly cost estimates use AWS list prices.
+- The cloud health checks after a release call AWS services. HTTP and Prometheus checks work for any cloud.
+- The starter security policies the assistant drafts check AWS resources. Policies are plain OPA files in the repository, so you can write them for any provider.
+
+End-to-end tests run against LocalStack (AWS). Azure and Google Cloud go
+through their Terraform providers and have not been run against real accounts
+yet.
 
 ## Layout
 
@@ -41,7 +61,7 @@ Set `OPRELEASE_LIFECYCLE_FILE=example` (dev -> qa with 1 approval -> prod with
 2) or point it at your own file ([examples/lifecycle/lifecycle.json](examples/lifecycle/lifecycle.json)).
 Every push creates one release that deploys to the first environment; later
 environments need signed approvals and must prove the configuration verified
-upstream. Repositories can live inside Oprelease (`/git/<owner>/<name>.git`,
+upstream. Repositories can live inside Ops-release.ai (`/git/<owner>/<name>.git`,
 push with a personal access token); a push starts a release like a GitHub
 webhook. Open `/console/`. Root modules may declare `variable "environment"`
 to vary names per environment. Product plan and slices: [docs/PRODUCT.md](docs/PRODUCT.md).
@@ -94,7 +114,7 @@ Claude, OpenAI, Azure OpenAI, Gemini, Bedrock or Mistral account:
 
 ## Release graph (Explorer)
 
-Oprelease keeps a connected model of everything it knows: repositories,
+Ops-release.ai keeps a connected model of everything it knows: repositories,
 commits, pushes, releases, deployments, signed approvals, runs, bundles,
 Terraform workspaces, environments and people, as typed objects with typed
 links and a hash-chained history. It lives in an embedded SQLite file

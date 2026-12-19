@@ -1,4 +1,4 @@
-# Oprelease for Forward Deployed Engineers
+# Ops-release.ai for Forward Deployed Engineers
 
 Forward Deployed Engineers live between a customer's business and their
 infrastructure. A typical week: read the statement of work and the security
@@ -8,11 +8,11 @@ and prove to the customer's auditor what changed and who allowed it. Today
 that is spread across a document drive, a ticket tool, a CI server, a cloud
 console and spreadsheets.
 
-Oprelease puts the whole engagement in one place.
+Ops-release.ai puts the whole engagement in one place.
 
 ## What an FDE gets
 
-| Need | In Oprelease |
+| Need | In Ops-release.ai |
 |------|--------------|
 | Know what needs me today | **My day**: engagements by go-live date, sign-offs waiting for me, drafts to review, latest deployments |
 | See every engagement at once | **Dashboard**: user stories by status, agreements signed or waiting, deployment approvals and monthly cost against budget, per customer |
@@ -23,6 +23,8 @@ Oprelease puts the whole engagement in one place.
 | Stay in control | Nothing the assistant drafts is used until a person signs it off; it is then committed to a review branch, never straight to production |
 | Ship safely | The same signed release goes dev to QA to production, with signed approvals, policy and cost gates, environment locks, health checks and automatic rollback |
 | See how it all connects | **Engagement map**: customer, documents, requirements, deliverables, repositories, environments and people, linked in the data layer with full history |
+| Look into the customer's data | **Data, Databases**: connect PostgreSQL, browse schemas and tables, run read-only queries, keep business notes, or ask a question in plain words and the assistant writes the query; passwords are encrypted and every query is recorded |
+| Show the customer's figures | **Data, Dashboards**: tiles from any query or answer as a number, bar chart, line chart or table; the assistant can suggest tiles |
 | Prove it | **Compliance evidence** pack: every sign-off and approval re-verified, signed policy attestations, and a tamper-evident audit trail, downloadable as one file |
 | Write the code | A built-in editor with file explorer, tabs, search, source control, command palette and live pipeline validation |
 
@@ -37,7 +39,7 @@ Oprelease puts the whole engagement in one place.
 - **Runs anywhere.** One Go binary with an embedded database; works in
   disconnected customer networks.
 
-## A day with Oprelease
+## A day with Ops-release.ai
 
 1. Open **My day**: Globex goes live in 12 days, two deployments wait for my
    sign-off, Acme has two must-have requirements open.
