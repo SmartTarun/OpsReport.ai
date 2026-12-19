@@ -1,4 +1,4 @@
-// Package graph is Oprelease's release graph: one connected, typed model of
+// Package graph is Ops-release.ai's release graph: one connected, typed model of
 // everything the platform knows (repositories, commits, pushes, releases,
 // environments, deployments, approvals, runs, bundles, workspaces), with
 // the links between them and the full history of every change.
@@ -108,7 +108,7 @@ func (s Schema) allows(l Link) bool {
 	return false
 }
 
-// Release is Oprelease's schema.
+// Release is Ops-release.ai's schema.
 func ReleaseSchema() Schema {
 	return Schema{
 		Objects: []ObjectType{

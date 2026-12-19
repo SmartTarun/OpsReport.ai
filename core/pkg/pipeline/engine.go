@@ -1,4 +1,4 @@
-// Package pipeline is Oprelease's commit-to-infrastructure flow (FDE steps
+// Package pipeline is Ops-release.ai's commit-to-infrastructure flow (FDE steps
 // 1-5). For every push to a release branch it:
 //
 //  1. checks out exactly the pushed commit (GitHub App token, never in argv);

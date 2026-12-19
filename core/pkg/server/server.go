@@ -1,4 +1,4 @@
-// Package server is the Oprelease HTTP surface: GitHub login, the GitHub
+// Package server is the Ops-release.ai HTTP surface: GitHub login, the GitHub
 // webhook that turns pushes into releases, the run/health API used by the
 // release canvas, and Prometheus metrics.
 //
@@ -113,6 +113,7 @@ func Handler(o Options) http.Handler {
 	mux.Handle("GET /api/runs", a.Require(o.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeRedacted(w, http.StatusOK, o.Engine.Store().List())
 	}))))
+	mux.Handle("GET /api/pipeline/locks", a.Require(o.guard(http.HandlerFunc(o.locks))))
 	mux.Handle("GET /api/runs/{id}", a.Require(o.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, ok := o.Engine.Store().Get(r.PathValue("id"))
 		if !ok {

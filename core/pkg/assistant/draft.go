@@ -191,7 +191,7 @@ func (a *Assistant) rulesPipeline(e engagements.Engagement, p plan) string {
 	if a.SchemaURL != "" {
 		fmt.Fprintf(&b, "# yaml-language-server: $schema=%s\n", a.SchemaURL)
 	}
-	fmt.Fprintf(&b, "# Drafted by the Oprelease assistant for %s (%s) from the engagement's\n# business requirements and documents. Review, then sign off to commit.\n", e.Customer, e.Name)
+	fmt.Fprintf(&b, "# Drafted by the Ops-release.ai assistant for %s (%s) from the engagement's\n# business requirements and documents. Review, then sign off to commit.\n", e.Customer, e.Name)
 	fmt.Fprintf(&b, "version: 1\nname: %s\n\ntrigger:\n  branches: [main]\n  paths: [\"infra/**\", \"policies/**\", \".oprelease.yml\"]\n\n", p.name)
 	if p.region != "" {
 		fmt.Fprintf(&b, "variables:\n  region: %s%s\n", p.region, comment(p.cites["region"]))
@@ -413,7 +413,7 @@ func (a *Assistant) modelPipeline(ctx context.Context, e engagements.Engagement,
 		}
 		keep = strings.Join(k, ", ")
 	}
-	prompt := fmt.Sprintf(`Write an Oprelease pipeline file (.oprelease.yml) for the customer engagement %q (%s).
+	prompt := fmt.Sprintf(`Write an Ops-release.ai pipeline file (.oprelease.yml) for the customer engagement %q (%s).
 Business requirements:
 %s
 Available predefined modules: %s.
@@ -422,7 +422,7 @@ Start from this valid draft and improve it so that it covers the requirements. K
 Reply with the complete file in one yaml code block and nothing else.
 
 %s`, e.Name, e.Customer, reqs.String(), strings.Join(mods, ", "), keep, "```yaml\n"+starter+"```")
-	msgs := []ChatMessage{{Role: "system", Content: "You write Oprelease pipeline files. Reply with one yaml code block."}, {Role: "user", Content: prompt}}
+	msgs := []ChatMessage{{Role: "system", Content: "You write Ops-release.ai pipeline files. Reply with one yaml code block."}, {Role: "user", Content: prompt}}
 	for try := 0; try < 2; try++ {
 		out, err := a.LLM.Chat(ctx, msgs)
 		if err != nil {

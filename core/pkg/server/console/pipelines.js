@@ -37,6 +37,7 @@ async function pipelinesView(body, repo, ref, link) {
     return;
   }
   const envs = d.environments || [];
+  if (f.kind === "app") return appPipelineView(body, f, envs, d.runs || []);
   const deps = Object.fromEntries(f.workspaces.map((w) => [w.name, w.dependsOn || []]));
   const tr = f.trigger || {};
   const flow = h("div", { class: "flow" },
@@ -63,12 +64,31 @@ async function pipelinesView(body, repo, ref, link) {
   });
   const runs = (d.runs || []).map((r) => h("tr", {}, h("td", {}, chip(r.status)), h("td", {}, r.environment || "-"), h("td", { class: "mono small" }, short(r.commit, 8)),
     h("td", { class: "small" }, r.cost ? h("span", {}, fmtMoney(r.cost.monthlyAfter), "/mo ", h("span", { class: r.cost.monthlyDelta > 0 ? "up" : "down" }, `(${r.cost.monthlyDelta >= 0 ? "+" : ""}${fmtMoney(r.cost.monthlyDelta)})`)) : h("span", { class: "mute" }, "—")),
-    h("td", { class: "small mute" }, when(r.createdAt)), h("td", {}, h("a", { href: "/api/runs/" + r.id, target: "_blank" }, "record"))));
+    h("td", { class: "small mute" }, when(r.createdAt)), h("td", {}, h("a", { href: "#/runs/" + r.id }, "open"))));
   const costCard = (d.runs || []).find((r) => r.cost);
   body.append(h("div", { class: "card" }, h("b", {}, "Release flow"), h("span", { class: "mute small" }, "  the order is fixed; the file configures each stage"), flow),
     h("div", { class: "card" }, h("b", {}, "Environments"), h("table", {}, h("tr", {}, ...["Environment", "Variables (TF_VAR_*)", "Cost budget", "Monitoring", "Approvals"].map((t) => h("th", {}, t))), ...envRows)),
     costCard ? costView(costCard) : null,
     h("div", { class: "card" }, h("b", {}, "Recent runs"), runs.length ? h("table", {}, h("tr", {}, ...["Status", "Env", "Commit", "Monthly cost", "Started", ""].map((t) => h("th", {}, t))), ...runs)
+      : h("div", { class: "mute small" }, "No runs yet. Push or commit to a trigger branch.")));
+}
+
+// appPipelineView: an application pipeline (kind: app).
+function appPipelineView(body, f, envs, runs) {
+  const tr = f.trigger || {};
+  const flow = h("div", { class: "flow" },
+    stage("Trigger", "⚑", [`branches: ${(tr.branches || ["default branch"]).join(", ")}`, tr.paths ? `paths: ${tr.paths.join(", ")}` : "any change"]),
+    stage("Build and test", "✓", f.build.map((s) => h("div", { class: "small" }, h("b", {}, s.name), " ", h("code", {}, s.run)))),
+    stage("Package", "▣", [...f.package.paths.map((p) => "files: " + p), "fingerprinted and signed, built once"], "signed"),
+    stage("Approvals", "✍", envs.length ? envs.map((e) => `${e.name}: ${e.approvals ? e.approvals + " signed" : "automatic"}`) : ["set on environments"], "platform"),
+    stage("Deploy", "🔒", ["under the deploy lock, one runner at a time", h("code", {}, f.deploy.run)]),
+    stage("Verify", "♥", f.monitoring.probes.map((x) => `${x.name} · ${x.type}`)),
+    stage("Rollback", "↺", ["redeploys the last known-good package", `window ${f.monitoring.window || "60s"}`]));
+  const rows = runs.map((r) => h("tr", {}, h("td", {}, chip(r.status)), h("td", {}, r.environment || "-"), h("td", { class: "mono small" }, short(r.commit, 8)),
+    h("td", { class: "small mono" }, r.package && r.package.digest ? short(r.package.digest, 12) : "—"), h("td", { class: "small mute" }, when(r.createdAt)),
+    h("td", {}, h("a", { href: "#/runs/" + r.id }, "open"))));
+  body.append(h("div", { class: "card" }, h("b", {}, "Application CI/CD"), h("span", { class: "mute small" }, "  kind: app · the order is fixed; the file configures each stage"), flow),
+    h("div", { class: "card" }, h("b", {}, "Recent runs"), rows.length ? h("table", {}, h("tr", {}, ...["Status", "Env", "Commit", "Package", "Started", ""].map((t) => h("th", {}, t))), ...rows)
       : h("div", { class: "mute small" }, "No runs yet. Push or commit to a trigger branch.")));
 }
 

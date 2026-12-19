@@ -26,7 +26,7 @@ type Agreement struct {
 	// State is waiting (needs a sign-off), signed (signature verified against
 	// the current content), rejected, invalid (recorded as signed, but the
 	// signature does not cover the current content) or on-file (a statement
-	// of work: it is stored here, but not signed in Oprelease).
+	// of work: it is stored here, but not signed in Ops-release.ai).
 	State string    `json:"state"`
 	By    string    `json:"by,omitempty"`
 	At    time.Time `json:"at,omitzero"`

@@ -20,7 +20,7 @@ func Outline(p, content string) string {
 	switch {
 	case base == ".oprelease.yml" || base == ".oprelease.yaml":
 		f, err := pipelinefile.Parse([]byte(content))
-		fmt.Fprintf(&b, "**%s** is the Oprelease pipeline file (%d lines).\n", p, len(lines))
+		fmt.Fprintf(&b, "**%s** is the Ops-release.ai pipeline file (%d lines).\n", p, len(lines))
 		if err != nil {
 			b.WriteString("\nIt does not validate yet:\n")
 			for _, ps := range Check(p, content) {

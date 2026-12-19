@@ -378,7 +378,7 @@ func (o Options) registerAgent(mux *http.ServeMux) {
 		p, err := ps.Apply(p.ID, login(r), func(p codeagent.Proposal) (string, string, error) {
 			branch := codeagent.Branch(p.ID)
 			sha, err := rp.Commit(r.Context(), gitserver.CommitRequest{Owner: owner, Name: name, Branch: branch, Parent: p.BaseCommit, Author: login(r),
-				Message: fmt.Sprintf("%s\n\nSuggested by the Oprelease coding agent (%s) for %s and signed off by %s.\nContent digest: %s",
+				Message: fmt.Sprintf("%s\n\nSuggested by the Ops-release.ai coding agent (%s) for %s and signed off by %s.\nContent digest: %s",
 					p.Title, p.GeneratedBy, p.CreatedBy, p.SignOff.By, p.Digest),
 				Writes: p.Files, Deletes: p.Deletes})
 			if errors.Is(err, gitserver.ErrStale) {
