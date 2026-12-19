@@ -211,7 +211,7 @@ func TestAnomaliesAcme(t *testing.T) {
 		t.Fatalf("got %+v", fs)
 	}
 	spike := find(fs, "ANOM-COST-SPIKE", "aws.spend.daily")
-	if !strings.Contains(spike.Detail, "14 Dec 2026") || spike.MonthlySaving < 20000 {
+	if !strings.Contains(spike.Detail, "14 Dec 2026") || !strings.Contains(spike.Detail, "above a normal day") {
 		t.Fatalf("spike: %+v", spike)
 	}
 	if find(fs, "ANOM-SECURITY-ACTIVITY", "aws.iam.changes").Severity != High {
@@ -733,3 +733,15 @@ func mustDecode(t *testing.T, s string) []byte {
 
 func encode(b []byte) string             { return base64.StdEncoding.EncodeToString(b) }
 func decodeB64(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) }
+
+func TestModelTextWithWrongCurrencyIsRejected(t *testing.T) {
+	req := ExtractRequirements("brd", string(read(t, "brd-storefront.md")))
+	bad := (&Agent{LLM: &fakeLLM{reply: "Go with AWS for £1,228.88 a month."}}).Advise(context.Background(), req, nil)
+	if bad.Model != "" || strings.Contains(bad.Summary, "£") {
+		t.Fatalf("wrong-currency text kept: %s", bad.Summary)
+	}
+	good := (&Agent{LLM: &fakeLLM{reply: "Go with AWS for 1,228.88 USD a month."}}).Advise(context.Background(), req, nil)
+	if good.Model != "fake-copilot" {
+		t.Fatalf("good text dropped: %+v", good.Summary)
+	}
+}

@@ -299,6 +299,7 @@ func TriageVulnerabilities(reports []ScannerReport, opt VulnOptions) ([]Finding,
 			}
 			f := newFinding(rule, Vulnerability, v.sev, res, clip(title, 160), "", fix)
 			f.ID = findingID(rule, v.id+"|"+v.pkg)
+			f.Vuln = &VulnInfo{ID: v.id, Kind: v.kind, Package: v.pkg, Installed: v.installed, Fixed: v.fixed}
 			merged[k] = &f
 		}
 	}
@@ -307,6 +308,7 @@ func TriageVulnerabilities(reports []ScannerReport, opt VulnOptions) ([]Finding,
 		ts := targets[k]
 		sort.Strings(ts)
 		ts = dedupe(ts)
+		f.Vuln.Where = ts
 		if len(ts) > 3 {
 			f.Detail = fmt.Sprintf("Found in %s and %d more.", strings.Join(ts[:3], "; "), len(ts)-3)
 		} else {

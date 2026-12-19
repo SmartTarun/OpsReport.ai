@@ -25,8 +25,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/agents"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/cloudagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
@@ -41,6 +43,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/qeagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
@@ -304,10 +307,24 @@ func run() error {
 		return err
 	}
 	model := &llm.Switch{Store: ai}
+	var local llm.Provider
 	if m := env("OPRELEASE_AI_MODEL", "llama3.1:8b"); m != "off" {
 		url := env("OPRELEASE_AI_URL", "http://localhost:11434")
-		model.Default = llm.Ollama{URL: url, Model: m}
+		local = llm.Ollama{URL: url, Model: m}
+		model.Default = local
 		opts.AIDefault = &llm.Config{Kind: llm.KindOllama, Model: m, BaseURL: url}
+	}
+	// GitHub Copilot is the recommended default: each person answers on
+	// their own Copilot licence, and the local model stands in for anyone
+	// who has not connected GitHub, for engagements where an admin blocked
+	// Copilot, and when the Copilot bridge is down. A provider saved in
+	// Settings > AI provider still wins. OPRELEASE_AI_DEFAULT=local turns
+	// this off.
+	if env("OPRELEASE_AI_DEFAULT", "copilot") == "copilot" {
+		bridge := env("OPRELEASE_COPILOT_BRIDGE", llm.CopilotBridgeURL)
+		model.Default = llm.Copilot{BridgeURL: bridge, Model: env("OPRELEASE_COPILOT_MODEL", "auto"), BridgeKey: env("COPILOT_BRIDGE_KEY", "")}
+		model.Fallback = local
+		opts.AIDefault = &llm.Config{Kind: llm.KindCopilot, Model: env("OPRELEASE_COPILOT_MODEL", "auto"), BaseURL: bridge}
 	}
 	schemaURL := baseURL + "/schema/oprelease.json"
 	opts.AISettings = ai
@@ -324,6 +341,34 @@ func run() error {
 			return err
 		}
 		opts.Agent, opts.Proposals = &codeagent.Engine{LLM: model, SchemaURL: schemaURL}, props
+	}
+	// Cloud agent and QE agent: security, vulnerabilities, cost, anomalies,
+	// hosting advice from a BRD and quality metrics, with memory per
+	// engagement in SQLite and retrieval over engagement documents. Local
+	// semantic search turns on with OPRELEASE_AI_EMBED_MODEL (an Ollama
+	// embedding model such as nomic-embed-text); keyword search otherwise.
+	if env("OPRELEASE_CLOUD_AGENT", "on") != "off" {
+		mem, err := cloudagent.OpenMemory(filepath.Join(dataDir, "cloudagent.db"))
+		if err != nil {
+			return err
+		}
+		defer mem.Close()
+		idx := &agents.Index{}
+		if em := env("OPRELEASE_AI_EMBED_MODEL", ""); em != "" {
+			idx.Embedder = agents.OllamaEmbedder{URL: env("OPRELEASE_AI_URL", "http://localhost:11434"), Model: em}
+		}
+		ca := &cloudagent.Agent{LLM: model, Memory: mem, Index: idx, Prices: prices}
+		reg := agents.NewRegistry()
+		if err := reg.Register(ca.Card()); err != nil {
+			return err
+		}
+		if err := reg.Register((&qeagent.Agent{LLM: model}).Card()); err != nil {
+			return err
+		}
+		if n, err := mem.Verify(context.Background()); err != nil {
+			log.Printf("cloud agent memory: %v (%d entries verified before the break)", err, n)
+		}
+		opts.CloudAgent = server.CloudAgentOptions{Agent: ca, Registry: reg, Signer: signer}
 	}
 	// FDE workspace: customer engagements, documents, business requirements
 	// and the engagement assistant.

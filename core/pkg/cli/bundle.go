@@ -66,6 +66,11 @@ Release bundles (offline):
   %[1]s bundle verify --bundle <bundle.json> --trust <policy.pub> [--json]
   %[1]s preflight --bundle <bundle.json> --spec <oprelease.json> --trust <policy.pub> [--json]
 
+Cloud and QE agents (offline, on files):
+  %[1]s cloud-agent scan --plan [ws=]<plan.json> [--scanner trivy.json] [--usage u.json] [--series s.json] [--env prod --production] [--sign <policy.key>] [--fail-on high] [--json]
+  %[1]s cloud-agent advise --brd <brd.pdf|docx|md> [--json]
+  %[1]s qe review --junit <run.xml> [--junit ...] [--coverage lcov.info] [--baseline 80] [--defects defects.json] [--json]
+
 Server (sign in once with a personal access token from the console):
   %[1]s login --server <url> [--token <token>]    (or set OPSRELEASE_TOKEN)
   %[1]s logout | whoami
@@ -112,6 +117,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return create(ctx, args[2:], stdout, stderr)
 	case args[0] == "bundle" && len(args) > 1 && args[1] == "verify":
 		return verify(args[2:], stdout, stderr)
+	case args[0] == "cloud-agent" && len(args) > 1 && args[1] == "scan":
+		return cloudScan(ctx, args[2:], stdout, stderr)
+	case args[0] == "cloud-agent" && len(args) > 1 && args[1] == "advise":
+		return cloudAdvise(ctx, args[2:], stdout, stderr)
+	case args[0] == "qe" && len(args) > 1 && args[1] == "review":
+		return qeReview(ctx, args[2:], stdout, stderr)
 	case args[0] == "preflight":
 		return runPreflight(ctx, args[1:], stdout, stderr)
 	case args[0] == "version" || args[0] == "--version":

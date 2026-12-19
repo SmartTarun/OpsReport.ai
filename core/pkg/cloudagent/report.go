@@ -78,6 +78,31 @@ func Sign(r Report, signers ...dsse.Signer) (dsse.Envelope, error) {
 	return dsse.Sign(PayloadType, raw, signers...)
 }
 
+// VulnPayloadType is the DSSE payload type of a signed vulnerability report.
+const VulnPayloadType = "application/vnd.oprelease.cloudagent.vulnerabilities+json"
+
+// SignVulnReport returns the vulnerability report as a DSSE envelope.
+func SignVulnReport(vr VulnReport, signers ...dsse.Signer) (dsse.Envelope, error) {
+	raw, err := canonicalJSON(vr)
+	if err != nil {
+		return dsse.Envelope{}, err
+	}
+	return dsse.Sign(VulnPayloadType, raw, signers...)
+}
+
+// VerifyVulnReport checks a signed vulnerability report and returns it.
+func VerifyVulnReport(env dsse.Envelope, keys dsse.Keyring, threshold int) (VulnReport, []string, error) {
+	raw, by, err := dsse.Verify(env, VulnPayloadType, keys, threshold)
+	if err != nil {
+		return VulnReport{}, by, err
+	}
+	var vr VulnReport
+	if err := json.Unmarshal(raw, &vr); err != nil {
+		return VulnReport{}, by, fmt.Errorf("cloudagent: signed vulnerability report: %w", err)
+	}
+	return vr, by, nil
+}
+
 // VerifyReport checks a signed report and returns it.
 func VerifyReport(env dsse.Envelope, keys dsse.Keyring, threshold int) (Report, []string, error) {
 	raw, by, err := dsse.Verify(env, PayloadType, keys, threshold)

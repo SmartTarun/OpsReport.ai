@@ -52,6 +52,18 @@ type Finding struct {
 	AcceptedBy string `json:"acceptedBy,omitempty"`
 	// New is set when the finding was not in the previous scan.
 	New bool `json:"new,omitempty"`
+	// Vuln carries scanner details for vulnerability findings.
+	Vuln *VulnInfo `json:"vuln,omitempty"`
+}
+
+// VulnInfo is what a scanner said about one vulnerability.
+type VulnInfo struct {
+	ID        string   `json:"id"`                  // CVE, GHSA or check id
+	Kind      string   `json:"kind"`                // package | config | code
+	Package   string   `json:"package,omitempty"`   // affected package
+	Installed string   `json:"installed,omitempty"` // installed version
+	Fixed     string   `json:"fixed,omitempty"`     // first fixed version, or remediation for config checks
+	Where     []string `json:"where,omitempty"`     // scanner + target
 }
 
 func findingID(rule, resource string) string {

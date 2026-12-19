@@ -33,7 +33,7 @@ type Email struct {
 	Model   string `json:"model,omitempty"` // "" = template
 }
 
-const emailSystem = `You draft emails for a cloud consultancy to send to its customer. Use only the facts in the JSON you are given. Never invent numbers, names or dates. Plain, friendly business English, short paragraphs, no markdown tables. First line "Subject: ...", then a blank line, then the body. Under 220 words for an executive email, under 350 for a technical one. Sign off with the sender's name if given.`
+const emailSystem = `You draft emails for a cloud consultancy to send to its customer. Use only the facts in the JSON you are given. Never invent numbers, names or dates. Copy money amounts with their currency code exactly as given. Plain, friendly business English, short paragraphs, no markdown tables. First line "Subject: ...", then a blank line, then the body. Under 220 words for an executive email, under 350 for a technical one. Sign off with the sender's name if given.`
 
 // DraftEmail writes an email about a scan or a hosting recommendation, with
 // the configured model (GitHub Copilot, Ollama or the workspace's provider)
@@ -62,7 +62,13 @@ func (a *Agent) DraftEmail(ctx context.Context, in EmailRequest, actor string) (
 	}
 	raw, _ := json.Marshal(map[string]any{"to": in.To, "from": in.From, "customer": in.Customer, "tone": tone, "facts": facts})
 	out := tmpl
-	if text, model := a.chat(ctx, emailSystem, string(raw)); text != "" {
+	cur := "USD"
+	if in.Report != nil && in.Report.Summary.Currency != "" {
+		cur = in.Report.Summary.Currency
+	} else if in.Advice != nil && in.Advice.Currency != "" {
+		cur = in.Advice.Currency
+	}
+	if text, model := a.chat(ctx, emailSystem, string(raw)); text != "" && trustworthy(text, cur) {
 		subj, body := splitSubject(text)
 		if subj == "" {
 			subj = tmpl.Subject

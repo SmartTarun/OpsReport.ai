@@ -182,7 +182,7 @@ function sponsorPicker(current) {
 }
 
 const TABS = [["overview", "Overview"], ["documents", "Documents"], ["requirements", "Scope"], ["assistant", "Assistant"],
-  ["deliverables", "Deliverables"], ["map", "Engagement map"], ["evidence", "Evidence pack"]];
+  ["deliverables", "Deliverables"], ["cloud", "Cloud agent"], ["map", "Engagement map"], ["evidence", "Evidence pack"]];
 
 async function viewEngagement(id, tab) {
   tab = tab || "overview";
@@ -206,10 +206,10 @@ async function viewEngagement(id, tab) {
         try { await api(`/api/engagements/${encodeURIComponent(e.id)}`, { method: "DELETE" }); toast("Sample deleted"); location.hash = "#/home"; } catch (err) { toast(err.message); }
       } }, "Delete the sample")) : null,
     h("div", { class: "etabs" }, ...TABS.map(([k, label]) => h("a", { href: engHref(e.id, k), class: tab === k ? "on" : "" }, label))), body].filter(Boolean));
-  const views = { overview: tabOverview, documents: tabDocuments, requirements: tabRequirements, assistant: tabAssistant, deliverables: tabDeliverables, map: tabMap, evidence: tabEvidence };
+  const views = { overview: tabOverview, documents: tabDocuments, requirements: tabRequirements, assistant: tabAssistant, deliverables: tabDeliverables, cloud: tabCloudAgent, map: tabMap, evidence: tabEvidence };
   // People whose role only reads this engagement (viewers, approvers) see
   // no edit controls; approvers can still ask the assistant.
-  const viewOnly = !features.customer && !canEngagement(e.id, "engagement.edit") && !(tab === "assistant" && canEngagement(e.id, "assistant.ask"));
+  const viewOnly = !features.customer && !canEngagement(e.id, "engagement.edit") && !((tab === "assistant" || tab === "cloud") && canEngagement(e.id, "assistant.ask"));
   if (viewOnly) {
     stage.disabled = true;
     readOnly("engro", "Your role does not allow changes to this engagement.");
