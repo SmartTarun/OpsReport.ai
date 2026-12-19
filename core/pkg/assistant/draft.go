@@ -18,8 +18,9 @@ import (
 
 // corpus is the text drafting works from, with where each part came from.
 type corpus struct {
-	reqs []engagements.Requirement
-	docs map[string]string // document name -> text
+	reqs  []engagements.Requirement
+	docs  map[string]string // document name -> text
+	order []string          // document names in reading order; nil sorts by name
 }
 
 func (a *Assistant) corpus(eid string) corpus {

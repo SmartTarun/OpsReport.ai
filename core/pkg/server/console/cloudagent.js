@@ -43,14 +43,22 @@ async function tabCloudAgent(body, e) {
   const series = h("input", { type: "file", accept: ".json" });
   const envName = h("input", { value: "prod", size: 8 });
   const prod = h("input", { type: "checkbox", checked: true });
+  // The plan the pipeline already made for a release: no Terraform by hand.
+  const rels = h("select", {}, h("option", { value: "" }, "a release's plan…"));
+  if (features.lifecycles) api("/api/releases").then((rs) => {
+    const mine = new Set((e.repos || []).map((x) => x.replace(/^hosted:/, "")));
+    rs.filter((r) => mine.has(r.repo.replace(/^hosted:/, ""))).reverse().slice(0, 20)
+      .forEach((r) => rels.append(h("option", { value: r.id }, `${r.id} · ${r.repo.replace(/^hosted:/, "")} · ${r.commit.slice(0, 7)}`)));
+  }).catch(() => {});
   const scan = async (ev) => {
     ev.target.disabled = true;
     try {
       const body = { environment: { name: envName.value, production: prod.checked }, plans: {}, scanners: [] };
+      if (rels.value) body.release = rels.value;
       for (const f of plans.files) body.plans[f.name.replace(/\.json$/, "")] = JSON.parse(await readFileText(f));
       for (const f of scanners.files) body.scanners.push({ name: f.name, data: JSON.parse(await readFileText(f)) });
       if (series.files[0]) body.series = JSON.parse(await readFileText(series.files[0]));
-      if (!Object.keys(body.plans).length && !body.scanners.length) throw new Error("Choose a Terraform plan (terraform show -json) or a scanner report");
+      if (!body.release && !Object.keys(body.plans).length && !body.scanners.length) throw new Error("Choose a release, a Terraform plan (terraform show -json) or a scanner report");
       showScan(out, e, base, await api(base + "scan", { method: "POST", body }));
     } catch (err) { toast(err.message); }
     ev.target.disabled = false;
@@ -76,7 +84,7 @@ async function tabCloudAgent(body, e) {
         h("label", { class: "small" }, refine, " let the AI fill gaps (marked for checking)"), h("button", { class: "primary", onclick: advise }, "Recommend hosting"))),
     h("div", { class: "card" }, h("b", {}, "2. Security, vulnerability, cost and anomaly scan"),
       h("p", { class: "small mute" }, "Terraform plan or state JSON for AWS, Azure or GCP; optional Trivy, Grype or SARIF (Checkov, tfsec) reports; optional metric series. The report is signed so it can go into the release bundle."),
-      h("div", { class: "row" }, h("label", { class: "small" }, "Plans ", plans), h("label", { class: "small" }, "Scanner reports ", scanners), h("label", { class: "small" }, "Metrics ", series)),
+      h("div", { class: "row" }, h("label", { class: "small" }, "Release ", rels), h("span", { class: "mute small" }, "or"), h("label", { class: "small" }, "Plans ", plans), h("label", { class: "small" }, "Scanner reports ", scanners), h("label", { class: "small" }, "Metrics ", series)),
       h("div", { class: "row" }, h("label", { class: "small" }, "Environment ", envName), h("label", { class: "small" }, prod, " production"), h("button", { class: "primary", onclick: scan }, "Scan"))),
     h("form", { class: "card row", onsubmit: ask }, q, h("button", {}, "Ask")),
     out,

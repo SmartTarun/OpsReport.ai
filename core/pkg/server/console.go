@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -61,13 +62,21 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 	// People: display names, and for the delivery team the customer accounts
 	// it can invite as an engagement's sponsors.
 	api("GET /api/people", func(w http.ResponseWriter, r *http.Request) {
-		names := o.Roles.Names
+		names := o.Roles.AllNames()
 		if names == nil {
 			names = map[string]string{}
 		}
 		out := map[string]any{"names": names, "customers": []string{}}
-		if !o.Roles.Customer(login(r)) && o.Roles.Customers != nil {
-			out["customers"] = o.Roles.Customers
+		if !o.Roles.Customer(login(r)) && (o.Roles.Customers != nil || o.Roles.RBAC != nil) {
+			cs := append([]string{}, o.Roles.Customers...)
+			if o.Roles.RBAC != nil {
+				for _, b := range o.Roles.RBAC.Bindings() {
+					if b.Role == rbac.Customer && !strings.HasPrefix(b.Subject, rbac.GroupPrefix) && !slices.Contains(cs, b.Subject) {
+						cs = append(cs, b.Subject)
+					}
+				}
+			}
+			out["customers"] = cs
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
@@ -95,8 +104,11 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 				return
 			}
 			deps := lc.Deployments(func(d lifecycle.Deployment) bool { return d.ReleaseID == rel.ID })
-			writeRedacted(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps})
+			next, _ := lc.Next(rel.ID)
+			writeRedacted(w, http.StatusOK, map[string]any{"release": rel, "deployments": deps, "next": next})
 		})
+		// Releases waiting for a person to promote them, newest per repository.
+		api("GET /api/promotions", func(w http.ResponseWriter, r *http.Request) { writeRedacted(w, http.StatusOK, lc.Promotions()) })
 		api("POST /api/releases/{id}/promote", func(w http.ResponseWriter, r *http.Request) {
 			var in struct {
 				Environment string `json:"environment"`

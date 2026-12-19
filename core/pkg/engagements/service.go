@@ -57,6 +57,9 @@ type Engagement struct {
 	Sponsors []string `json:"sponsors"`
 	Sample   bool     `json:"sample,omitempty"` // a filled-in example to explore; can be deleted
 	Brand    *Brand   `json:"brand,omitempty"`  // the customer's look, for client decks
+	// Handover is what the hand-over deck tells the customer: hypercare and
+	// who owns each system on their side. Empty fields stay as prompts.
+	Handover *Handover `json:"handover,omitempty"`
 	// SignOffRequestedAt is when the team last asked the customer to sign off
 	// delivered scope.
 	SignOffRequestedAt *time.Time `json:"signOffRequestedAt,omitempty"`
@@ -67,12 +70,18 @@ type Engagement struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
+// Handover is the after-go-live arrangement agreed with the customer.
+type Handover struct {
+	Hypercare string   `json:"hypercare,omitempty"` // e.g. "4 weeks, weekdays 8-18, #harbourline-support"
+	Owners    []string `json:"owners,omitempty"`    // e.g. "Lease engine: Finance systems (Pat Lee)"
+}
+
 // Document is an uploaded customer or project document.
 type Document struct {
 	ID           string    `json:"id"`
 	EngagementID string    `json:"engagementId"`
 	Name         string    `json:"name"`
-	Category     string    `json:"category"` // sow | requirements | architecture | meeting-notes | runbook | other
+	Category     string    `json:"category"` // sow | requirements | contract | architecture | meeting-notes | runbook | other
 	Size         int       `json:"size"`
 	Digest       string    `json:"digest"`
 	Chars        int       `json:"chars"`
@@ -92,19 +101,23 @@ type SignOff struct {
 
 // Requirement is a business requirement.
 type Requirement struct {
-	ID           string    `json:"id"`
-	EngagementID string    `json:"engagementId"`
-	Title        string    `json:"title"`
-	Detail       string    `json:"detail,omitempty"`
-	Priority     string    `json:"priority"` // must | should | could
-	Status       string    `json:"status"`   // proposed | agreed | in-progress | delivered | signed-off
-	Acceptance   []string  `json:"acceptance"`
-	Owner        string    `json:"owner,omitempty"`
-	SourceDoc    string    `json:"sourceDoc,omitempty"`
-	SignOff      *SignOff  `json:"signOff,omitempty"`
-	CreatedBy    string    `json:"createdBy"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID           string   `json:"id"`
+	EngagementID string   `json:"engagementId"`
+	Title        string   `json:"title"`
+	Detail       string   `json:"detail,omitempty"`
+	Priority     string   `json:"priority"` // must | should | could
+	Status       string   `json:"status"`   // proposed | agreed | in-progress | delivered | signed-off
+	Acceptance   []string `json:"acceptance"`
+	Owner        string   `json:"owner,omitempty"`
+	SourceDoc    string   `json:"sourceDoc,omitempty"`
+	// Delivery links the requirement to what delivered it: a release, a
+	// repository, a test or a document. The server adds each link's live
+	// status when it lists requirements.
+	Delivery  []DeliveryLink `json:"delivery,omitempty"`
+	SignOff   *SignOff       `json:"signOff,omitempty"`
+	CreatedBy string         `json:"createdBy"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
 }
 
 // Deliverable is work the assistant drafted for sign-off.
@@ -302,6 +315,16 @@ func (e *Engagement) validate() error {
 			return bad(m + " is on the delivery team, so they cannot also be the customer's sponsor")
 		}
 	}
+	if h := e.Handover; h != nil {
+		if len(h.Hypercare) > 500 || len(h.Owners) > 20 {
+			return bad("hand-over details are too long")
+		}
+		for _, o := range h.Owners {
+			if len(o) > 200 {
+				return bad("a system owner line is too long (200 characters)")
+			}
+		}
+	}
 	return nil
 }
 
@@ -383,6 +406,13 @@ func (s *Service) Update(id string, in Engagement, by string) (Engagement, error
 		next.Sponsors = in.Sponsors
 	}
 	next.Sponsors = nonNil(next.Sponsors)
+	if in.Handover != nil { // a client that does not send hand-over details keeps them
+		h := Handover{Hypercare: strings.TrimSpace(in.Handover.Hypercare), Owners: cleanList(in.Handover.Owners)}
+		next.Handover = &h
+		if h.Hypercare == "" && len(h.Owners) == 0 {
+			next.Handover = nil
+		}
+	}
 	if err := next.validate(); err != nil {
 		return *e, err
 	}
@@ -443,7 +473,7 @@ func (s *Service) List() []Engagement {
 
 // ---------- documents ----------
 
-var categories = []string{"sow", "requirements", "architecture", "meeting-notes", "runbook", "other"}
+var categories = []string{"sow", "requirements", "contract", "architecture", "meeting-notes", "runbook", "other"}
 
 func (s *Service) docDir(eid string) string { return filepath.Join(s.dir, eid, "docs") }
 
@@ -529,6 +559,44 @@ func (s *Service) DocumentFile(eid, id string) (Document, []byte, error) {
 
 // ---------- requirements ----------
 
+// DeliveryLink is one piece of proof that a requirement was delivered.
+type DeliveryLink struct {
+	Kind string `json:"kind"` // release | repo | test | document | url
+	Ref  string `json:"ref"`  // rel-000013, owner/name, a test name, a document name, https://...
+	Note string `json:"note,omitempty"`
+	// Status is filled in on read (for example "live in prod"); it is not stored.
+	Status string `json:"status,omitempty"`
+	// Live is true when the release or repository runs in the last environment.
+	Live bool `json:"live,omitempty"`
+}
+
+// DeliveryKinds are the kinds of delivery link.
+var DeliveryKinds = []string{"release", "repo", "test", "document", "url"}
+
+func cleanLinks(in []DeliveryLink) ([]DeliveryLink, error) {
+	out := []DeliveryLink{}
+	for _, l := range in {
+		l.Kind, l.Ref, l.Note = strings.TrimSpace(l.Kind), strings.TrimSpace(l.Ref), strings.TrimSpace(l.Note)
+		l.Status, l.Live = "", false
+		if l.Ref == "" {
+			continue
+		}
+		switch {
+		case !slices.Contains(DeliveryKinds, l.Kind):
+			return nil, fmt.Errorf("%w: delivery link kind must be one of %s", ErrInvalid, strings.Join(DeliveryKinds, ", "))
+		case len(l.Ref) > 300 || len(l.Note) > 500:
+			return nil, fmt.Errorf("%w: delivery link too long", ErrInvalid)
+		case l.Kind == "url" && !strings.HasPrefix(l.Ref, "https://") && !strings.HasPrefix(l.Ref, "http://"):
+			return nil, fmt.Errorf("%w: a url link must start with https://", ErrInvalid)
+		}
+		out = append(out, l)
+	}
+	if len(out) > 20 {
+		return nil, fmt.Errorf("%w: at most 20 delivery links", ErrInvalid)
+	}
+	return out, nil
+}
+
 var (
 	priorities = []string{"must", "should", "could"}
 	reqStatus  = []string{"proposed", "agreed", "in-progress", "delivered", "signed-off"}
@@ -560,6 +628,11 @@ func (s *Service) AddRequirement(eid string, r Requirement, by string) (Requirem
 		r.Status = "proposed"
 	}
 	r.Acceptance = cleanList(r.Acceptance)
+	links, err := cleanLinks(r.Delivery)
+	if err != nil {
+		return r, err
+	}
+	r.Delivery = links
 	if err := r.validate(); err != nil {
 		return r, err
 	}
@@ -609,6 +682,11 @@ func (s *Service) UpdateRequirement(eid, id string, in Requirement, by string) (
 	next := *r
 	next.Title, next.Detail, next.Priority, next.Owner = in.Title, in.Detail, in.Priority, in.Owner
 	next.Acceptance = cleanList(in.Acceptance)
+	links, err := cleanLinks(in.Delivery)
+	if err != nil {
+		return *r, err
+	}
+	next.Delivery = links
 	if in.Status != "" && in.Status != "signed-off" {
 		next.Status = in.Status
 	}
@@ -701,7 +779,7 @@ func (s *Service) SignOffRequirement(eid, id, by, decision, comment string) (Req
 		return Requirement{}, err
 	}
 	if r.Status != "delivered" && r.Status != "signed-off" {
-		return *r, fmt.Errorf("%w: only delivered requirements can be signed off (status is %s)", ErrState, r.Status)
+		return *r, fmt.Errorf("%w: a requirement is signed off once it is delivered (status is %s). To agree the scope before the work starts, use the scope sign-off", ErrState, r.Status)
 	}
 	if e := s.d.Engagements[eid]; by == r.CreatedBy || (e != nil && slices.Contains(e.Team, by)) {
 		return *r, fmt.Errorf("%w: %s is on the delivery team; the customer signs off requirements", ErrSelfSignOff, by)
@@ -964,3 +1042,40 @@ func (s *Service) Audit(eid string) ([]journal.Entry, error) {
 
 // VerifyAudit checks the whole hash chain.
 func (s *Service) VerifyAudit() error { return journal.Verify(s.audit.Path()) }
+
+// MarkDelivered moves every agreed or in-progress requirement that links
+// releaseID to delivered: the release that delivers it reached its last
+// environment. The customer still signs off; this only records the fact.
+func (s *Service) MarkDelivered(releaseID, detail string) []Requirement {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Requirement
+	type rec struct{ eid, rid string }
+	var recs []rec
+	for eid, rs := range s.d.Requirements {
+		for _, r := range rs {
+			if r.Status != "agreed" && r.Status != "in-progress" {
+				continue
+			}
+			for _, l := range r.Delivery {
+				if l.Kind == "release" && l.Ref == releaseID {
+					r.Status, r.UpdatedAt = "delivered", s.now().UTC()
+					out = append(out, *r)
+					recs = append(recs, rec{eid, r.ID})
+					break
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return out
+	}
+	if err := s.saveLocked(); err != nil {
+		return nil
+	}
+	for _, x := range recs {
+		s.record("requirement.updated", "oprelease", x.eid, map[string]string{"requirement": x.rid, "status": "delivered",
+			"release": releaseID, "why": detail})
+	}
+	return out
+}

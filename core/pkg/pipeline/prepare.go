@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ func (e *Engine) env() []string {
 	}
 	if e.c.AWS.Endpoint != "" {
 		// Convention: root modules accept var.aws_endpoint to target LocalStack.
-		env = append(env, "TF_VAR_aws_endpoint="+e.c.AWS.Endpoint)
+		env = append(env, "TF_VAR_aws_endpoint="+e.c.AWS.Endpoint, "AWS_ENDPOINT_URL="+e.c.AWS.Endpoint)
 	}
 	return append(env, e.c.TerraformEnv...)
 }
@@ -243,6 +244,9 @@ func (e *Engine) prepareSrc(ctx context.Context, runID string, so source, commit
 		if err := os.WriteFile(w.PlanJSON, js, 0o600); err != nil {
 			return nil, err
 		}
+		if label == "" { // keep the plan of a real run, for the cloud agent to scan later
+			e.keepPlan(runID, w.Name, js)
+		}
 		e.step(runID, label+"terraform.plan", "ok", w.Name)
 	}
 
@@ -305,4 +309,43 @@ func denials(rs []bundle.PolicyResult) string {
 		}
 	}
 	return strings.Join(out, " | ")
+}
+
+var planNameRE = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+
+// keepPlan stores a run's plan JSON under the data directory: the work
+// directory is removed when the run ends.
+func (e *Engine) keepPlan(runID, workspace string, js []byte) {
+	dir := filepath.Join(e.c.DataDir, "plans", planNameRE.ReplaceAllString(runID, "_"))
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, planNameRE.ReplaceAllString(workspace, "_")+".json"), js, 0o600)
+	_ = os.WriteFile(filepath.Join(dir, planNameRE.ReplaceAllString(workspace, "_")+".name"), []byte(workspace), 0o600)
+}
+
+// Plans returns the Terraform plans (workspace -> terraform show -json) a
+// run made, for the cloud agent to scan without anyone running Terraform.
+func (e *Engine) Plans(runID string) (map[string][]byte, error) {
+	dir := filepath.Join(e.c.DataDir, "plans", planNameRE.ReplaceAllString(runID, "_"))
+	ms, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, m := range ms {
+		js, err := os.ReadFile(m)
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimSuffix(filepath.Base(m), ".json")
+		if n, err := os.ReadFile(strings.TrimSuffix(m, ".json") + ".name"); err == nil {
+			name = string(n)
+		}
+		out[name] = js
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("run %s kept no Terraform plan (only infrastructure runs plan)", runID)
+	}
+	return out, nil
 }

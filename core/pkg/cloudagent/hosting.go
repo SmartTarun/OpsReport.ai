@@ -39,20 +39,23 @@ type svc struct {
 }
 
 type cloudCatalog struct {
-	Label         string            `json:"label"`
-	Regions       map[string]string `json:"regions"`
-	Containers    svc               `json:"containers"`
-	Kubernetes    svc               `json:"kubernetes"`
-	Serverless    svc               `json:"serverless"`
-	VM            svc               `json:"vm"`
-	Database      svc               `json:"database"`
-	Cache         svc               `json:"cache"`
-	LoadBalancer  svc               `json:"loadBalancer"`
-	CDN           svc               `json:"cdn"`
-	ObjectStorage svc               `json:"objectStorage"`
-	NAT           svc               `json:"nat"`
-	WAF           svc               `json:"waf"`
-	Monitoring    svc               `json:"monitoring"`
+	Label      string            `json:"label"`
+	Regions    map[string]string `json:"regions"`
+	Containers svc               `json:"containers"`
+	Kubernetes svc               `json:"kubernetes"`
+	Serverless svc               `json:"serverless"`
+	VM         svc               `json:"vm"`
+	Database   svc               `json:"database"`
+	// ServerlessDatabase is a pay-per-request key-value database, used with
+	// the serverless pattern when the document allows one.
+	ServerlessDatabase svc `json:"serverlessDatabase"`
+	Cache              svc `json:"cache"`
+	LoadBalancer       svc `json:"loadBalancer"`
+	CDN                svc `json:"cdn"`
+	ObjectStorage      svc `json:"objectStorage"`
+	NAT                svc `json:"nat"`
+	WAF                svc `json:"waf"`
+	Monitoring         svc `json:"monitoring"`
 }
 
 // DefaultHostingPrices returns the built-in planning prices.
@@ -98,15 +101,18 @@ type Option struct {
 
 // Sizing is how the agent read the load.
 type Sizing struct {
-	PeakRPS     float64  `json:"peakRps"`
-	AppReplicas int      `json:"appReplicas"`
-	MaxReplicas int      `json:"maxReplicas"` // autoscaling ceiling for the peak event
-	DBSize      string   `json:"dbSize"`
-	HA          bool     `json:"highAvailability"`
-	DR          bool     `json:"multiRegionDR"`
-	StorageGB   float64  `json:"storageGb"`
-	EgressGB    float64  `json:"egressGbMonth"`
-	Assumptions []string `json:"assumptions"`
+	PeakRPS float64 `json:"peakRps"`
+	// MonthlyRequests is the expected requests a month: from the document's
+	// stated volume when it gives one, else from the peak.
+	MonthlyRequests float64  `json:"monthlyRequests"`
+	AppReplicas     int      `json:"appReplicas"`
+	MaxReplicas     int      `json:"maxReplicas"` // autoscaling ceiling for the peak event
+	DBSize          string   `json:"dbSize"`
+	HA              bool     `json:"highAvailability"`
+	DR              bool     `json:"multiRegionDR"`
+	StorageGB       float64  `json:"storageGb"`
+	EgressGB        float64  `json:"egressGbMonth"`
+	Assumptions     []string `json:"assumptions"`
 }
 
 // Advice is the hosting recommendation for a set of requirements.
@@ -204,12 +210,22 @@ func size(req Requirements) Sizing {
 	} else {
 		sz.Assumptions = append(sz.Assumptions, "100 GB of data")
 	}
+	if v, ok := num(req.MonthlyRequests); ok && v > 0 {
+		// A stated monthly volume beats any estimate from the peak: a peak
+		// is one busy hour, not the month.
+		sz.MonthlyRequests = v * 5
+		sz.EgressGB = math.Ceil(sz.MonthlyRequests * 0.05 / 1024)
+		sz.Assumptions = append(sz.Assumptions, fmt.Sprintf("%s a month as the document states, about 5 requests each: %.0f requests and %.0f GB of traffic out a month (50 KB per response)",
+			req.MonthlyRequests.Value, sz.MonthlyRequests, sz.EgressGB))
+		return sz
+	}
 	// Peak figures in a BRD are usually for the busiest hour of the year.
 	avgShare, share := 0.25, "a quarter"
 	if req.Peak != nil {
 		avgShare, share = 0.1, "a tenth"
 	}
 	avg := sz.PeakRPS * avgShare
+	sz.MonthlyRequests = avg * 2592000
 	sz.EgressGB = math.Round(avg * 2592000 * 0.05 / 1024) // 50 KB average response
 	sz.Assumptions = append(sz.Assumptions, fmt.Sprintf("average load %s of peak, 50 KB per response: about %.0f GB of traffic out a month", share, sz.EgressGB))
 	return sz
@@ -250,7 +266,7 @@ func (h HostingPrices) option(cloud string, req Requirements, sz Sizing) Option 
 	pat := pattern(req, sz)
 	o := Option{Cloud: cloud, Label: cat.Label, Region: region, Pattern: patternLabel[pat]}
 	add := func(c Component) { c.Monthly = round2(c.Monthly); o.Components = append(o.Components, c) }
-	reqsMonth := sz.PeakRPS / 10 * 2592000 / 1e6
+	reqsMonth := sz.MonthlyRequests / 1e6
 	switch pat {
 	case "kubernetes":
 		nodes := int(math.Ceil(float64(sz.AppReplicas) / 2))
@@ -260,7 +276,7 @@ func (h HostingPrices) option(cloud string, req Requirements, sz Sizing) Option 
 		add(Component{Role: "Cluster", Service: cat.Kubernetes.Service + " control plane", Count: 1, Monthly: cat.Kubernetes.ControlPlane, Steady: true})
 		add(Component{Role: "App", Service: cat.Kubernetes.Service, Size: cat.Kubernetes.Unit, Count: nodes, Monthly: float64(nodes) * cat.Kubernetes.Monthly, Steady: true})
 	case "serverless":
-		add(Component{Role: "App", Service: cat.Serverless.Service, Size: fmt.Sprintf("%.1f million requests a month", reqsMonth), Count: 1, Monthly: math.Max(reqsMonth*cat.Serverless.PerMillionRequests, 1)})
+		add(Component{Role: "App", Service: cat.Serverless.Service, Size: requestsLabel(sz.MonthlyRequests), Count: 1, Monthly: math.Max(reqsMonth*cat.Serverless.PerMillionRequests, 1)})
 	case "vm":
 		add(Component{Role: "App", Service: cat.VM.Service, Count: sz.AppReplicas, Monthly: float64(sz.AppReplicas) * cat.VM.Monthly, Steady: true})
 	default:
@@ -282,12 +298,21 @@ func (h HostingPrices) option(cloud string, req Requirements, sz Sizing) Option 
 	if req.Database != nil && req.Database.Value == "SQL Server" {
 		dbName += " (consider SQL Server licence cost: PostgreSQL shown)"
 	}
-	add(Component{Role: "Database", Service: dbName, Size: dbSize, Count: count, Monthly: dbPrice + sz.StorageGB*db.StoragePerGB, Steady: true})
-	if sz.PeakRPS >= 50 || req.Peak != nil {
+	if sdb := cat.ServerlessDatabase; pat == "serverless" && sdb.Service != "" && allowsKeyValue(req) {
+		dbGB := math.Max(1, math.Round(sz.StorageGB*0.1))
+		add(Component{Role: "Database", Service: sdb.Service, Size: fmt.Sprintf("pay per request, about %.0f GB", dbGB), Count: 1,
+			Monthly: reqsMonth*sdb.PerMillionRequests + dbGB*sdb.StoragePerGB})
+	} else {
+		add(Component{Role: "Database", Service: dbName, Size: dbSize, Count: count, Monthly: dbPrice + sz.StorageGB*db.StoragePerGB, Steady: true})
+	}
+	// A cache and a CDN pay off with real traffic, not for a few internal users.
+	if sz.PeakRPS >= 50 {
 		add(Component{Role: "Cache", Service: cat.Cache.Service, Count: 1, Monthly: cat.Cache.Monthly, Steady: true})
 	}
 	add(Component{Role: "Files and images", Service: cat.ObjectStorage.Service, Size: fmt.Sprintf("%.0f GB", sz.StorageGB), Count: 1, Monthly: sz.StorageGB * cat.ObjectStorage.PerGB})
-	add(Component{Role: "CDN", Service: cat.CDN.Service, Size: fmt.Sprintf("%.0f GB out", sz.EgressGB), Count: 1, Monthly: cat.CDN.Monthly + sz.EgressGB*cat.CDN.PerGBEgress})
+	if sz.EgressGB >= 50 || req.Peak != nil && sz.PeakRPS >= 50 {
+		add(Component{Role: "CDN", Service: cat.CDN.Service, Size: fmt.Sprintf("%.0f GB out", sz.EgressGB), Count: 1, Monthly: cat.CDN.Monthly + sz.EgressGB*cat.CDN.PerGBEgress})
+	}
 	if hasCompliance(req, "PCI DSS") || sz.PeakRPS >= 50 {
 		add(Component{Role: "Web firewall", Service: cat.WAF.Service, Count: 1, Monthly: cat.WAF.Monthly, Steady: true})
 	}
@@ -357,6 +382,27 @@ func (h HostingPrices) option(cloud string, req Requirements, sz Sizing) Option 
 		o.Watch = append(o.Watch, "sign the cloud's HIPAA Business Associate Agreement and use only eligible services")
 	}
 	return o
+}
+
+func requestsLabel(n float64) string {
+	if n >= 1e5 {
+		return fmt.Sprintf("%.1f million requests a month", n/1e6)
+	}
+	return fmt.Sprintf("about %s requests a month", trim(math.Round(n/1000)*1000))
+}
+
+// allowsKeyValue reports whether the document leaves room for a key-value
+// database: it names one, or names no database at all.
+func allowsKeyValue(req Requirements) bool {
+	if len(req.Databases) == 0 {
+		return req.Database == nil
+	}
+	for _, d := range req.Databases {
+		if d.Value == "NoSQL key-value" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasCompliance(req Requirements, name string) bool {

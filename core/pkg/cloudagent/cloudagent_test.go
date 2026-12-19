@@ -745,3 +745,47 @@ func TestModelTextWithWrongCurrencyIsRejected(t *testing.T) {
 		t.Fatalf("good text dropped: %+v", good.Summary)
 	}
 }
+
+// A small internal tool: 25 users, 5,000 report views a month. The advice
+// uses the stated volume, picks the pay-per-request database the document
+// allows, and adds no cache or CDN.
+func TestAdviceSizesFromStatedVolume(t *testing.T) {
+	brd := `NFR-1 Users: 25 internal users (leasing, finance, property managers). About 5,000 report views a month; peak 20 requests per second at month end.
+NFR-2 Availability 99.5% per month. RTO of 8 hours and RPO of 1 hour.
+NFR-3 Data stays in the United States (us-east-1 preferred).
+NFR-5 Budget: cloud spend under USD 150 per month for the platform. Preferred cloud AWS. Stack: serverless or containers, PostgreSQL or DynamoDB.`
+	req := ExtractRequirements("brd.md", brd)
+	if req.MonthlyRequests == nil || req.MonthlyRequests.Value != "5000 views" || len(req.Databases) != 2 {
+		t.Fatalf("monthly %+v databases %+v", req.MonthlyRequests, req.Databases)
+	}
+	a := (&Agent{}).Advise(context.Background(), req, nil)
+	var aws Option
+	for _, o := range a.Options {
+		if o.Cloud == AWS {
+			aws = o
+		}
+	}
+	roles := map[string]Component{}
+	for _, c := range aws.Components {
+		roles[c.Role] = c
+	}
+	if _, ok := roles["Cache"]; ok {
+		t.Error("a cache for 25 users")
+	}
+	if _, ok := roles["CDN"]; ok {
+		t.Error("a CDN for 5,000 views a month")
+	}
+	if roles["Database"].Service != "DynamoDB on-demand" {
+		t.Errorf("database = %+v", roles["Database"])
+	}
+	if a.Sizing.MonthlyRequests != 25000 || aws.Monthly > 60 {
+		t.Errorf("requests %v, monthly %v: %+v", a.Sizing.MonthlyRequests, aws.Monthly, aws.Components)
+	}
+	// only PostgreSQL allowed: the managed relational database stays
+	req2 := ExtractRequirements("brd.md", strings.ReplaceAll(brd, "PostgreSQL or DynamoDB", "PostgreSQL"))
+	for _, c := range (&Agent{}).Advise(context.Background(), req2, nil).Options[0].Components {
+		if c.Role == "Database" && strings.Contains(c.Service, "DynamoDB") {
+			t.Errorf("DynamoDB chosen though the document allows only PostgreSQL")
+		}
+	}
+}

@@ -116,6 +116,20 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(o.guard(jsonOnly(h)))) }
 	fail := func(w http.ResponseWriter, err error) { writeJSON(w, engCode(err), errBody(err.Error())) }
 	now := time.Now
+	// A requirement linked to a release is delivered when that release is
+	// live in its last environment. The customer still signs it off.
+	if lc := o.Lifecycle; lc != nil {
+		lc.OnFinished(func(d lifecycle.Deployment) {
+			if d.Status != lifecycle.Succeeded {
+				return
+			}
+			if n, err := lc.Next(d.ReleaseID); err == nil && n.Waiting == "done" {
+				if len(es.MarkDelivered(d.ReleaseID, n.Detail)) > 0 {
+					o.reindex()
+				}
+			}
+		})
+	}
 	eng := func(w http.ResponseWriter, r *http.Request) (engagements.Engagement, bool) {
 		e, ok := es.Get(r.PathValue("id"))
 		if !ok {
@@ -178,10 +192,13 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		}
 	})
 	api("PUT /api/engagements/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var in engagements.Engagement
-		if !decode(w, r, &in) {
+		// The body may be what GET returned, counts and all: those read-only
+		// fields are ignored, and a field nobody knows is still refused.
+		var card engagementCard
+		if !decode(w, r, &card) {
 			return
 		}
+		in := card.Engagement
 		if err := o.checkSponsors(in.Sponsors); err != nil {
 			fail(w, err)
 			return
@@ -316,7 +333,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		out, err := es.DeckOutline(e.ID, in.Kind, engagements.DeckInput{Delivery: o.deliveryFacts(e)}, login(r))
+		out, err := es.DeckOutline(e.ID, in.Kind, o.deckInput(r.Context(), e, login(r), nil), login(r))
 		if err != nil {
 			fail(w, err)
 			return
@@ -359,7 +376,7 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
-		d, err := es.MakeDeck(e.ID, in.Kind, login(r), engagements.DeckInput{Notes: in.Notes, Delivery: o.deliveryFacts(e), Author: o.Roles.Names[login(r)]})
+		d, err := es.MakeDeck(e.ID, in.Kind, login(r), o.deckInput(r.Context(), e, login(r), in.Notes))
 		if err != nil {
 			fail(w, err)
 			return
@@ -382,9 +399,16 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 		}
 	})
 
+	// Key terms of every contract (lease, services agreement), each with the
+	// clause it was read from, and what to check.
+	api("GET /api/engagements/{id}/abstracts", func(w http.ResponseWriter, r *http.Request) {
+		if e, ok := eng(w, r); ok {
+			writeJSON(w, http.StatusOK, es.Abstracts(e.ID))
+		}
+	})
 	api("GET /api/engagements/{id}/requirements", func(w http.ResponseWriter, r *http.Request) {
 		if e, ok := eng(w, r); ok {
-			writeJSON(w, http.StatusOK, es.Requirements(e.ID))
+			writeJSON(w, http.StatusOK, o.linkStatus(es.Requirements(e.ID)))
 		}
 	})
 	api("POST /api/engagements/{id}/requirements", func(w http.ResponseWriter, r *http.Request) {
@@ -686,15 +710,31 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			type runEvidence struct {
 				ID, Environment, Commit, Status, BundleDigest string
 				Policies                                      []pipeline.PolicySummary
+				Kind                                          string                   `json:"Kind,omitempty"`
+				Release                                       string                   `json:"Release,omitempty"`
+				Package                                       *pipeline.PackageSummary `json:"Package,omitempty"` // app runs: the sealed, attested build
 			}
 			var runs []runEvidence
 			for _, rn := range o.Engine.Store().List() {
 				if mine[strings.TrimPrefix(rn.Repo, gitserver.SourcePrefix)] && rn.BundleDigest != "" {
-					runs = append(runs, runEvidence{rn.ID, rn.Environment, rn.Commit, string(rn.Status), rn.BundleDigest, rn.Policies})
+					var pkg *pipeline.PackageSummary
+					if rn.Package != nil {
+						p := *rn.Package
+						p.Steps = nil // outputs are on the run; the evidence keeps the digest and results
+						pkg = &p
+					}
+					runs = append(runs, runEvidence{rn.ID, rn.Environment, rn.Commit, string(rn.Status), rn.BundleDigest, rn.Policies, rn.Kind, rn.ReleaseID, pkg})
 				}
 			}
 			sort.Slice(runs, func(i, j int) bool { return runs[i].ID > runs[j].ID })
 			out["runs"] = runs
+		}
+		// The cloud agent's newest scan of each environment, signed, and the
+		// hosting estimate the scope was costed with.
+		out["scans"] = o.lastScans(r.Context(), ev.Engagement.ID)
+		if adv := o.lastAdvice(r.Context(), ev.Engagement.ID); adv != nil && len(adv.Options) > 0 {
+			out["hostingEstimate"] = map[string]any{"recommended": adv.Options[0].Label, "pattern": adv.Options[0].Pattern, "region": adv.Options[0].Region,
+				"monthly": adv.Options[0].Monthly, "monthlyOptimized": adv.Options[0].Optimized, "currency": adv.Currency, "budget": adv.Budget}
 		}
 		if r.URL.Query().Get("download") == "1" {
 			w.Header().Set("Content-Disposition", "attachment; filename="+strconv.Quote("evidence-"+ev.Engagement.ID+".json"))
@@ -733,6 +773,46 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 
 // deliveryFacts is where each of the engagement's repositories stands in
 // each environment, in the customer's words.
+// linkStatus fills in where each linked release or repository is now.
+func (o Options) linkStatus(rs []engagements.Requirement) []engagements.Requirement {
+	if o.Lifecycle == nil {
+		return rs
+	}
+	var ov []lifecycle.RepoOverview
+	for i := range rs {
+		links := append([]engagements.DeliveryLink(nil), rs[i].Delivery...)
+		for j := range links {
+			l := &links[j]
+			switch l.Kind {
+			case "release":
+				if n, err := o.Lifecycle.Next(l.Ref); err == nil {
+					l.Status, l.Live = n.Detail, n.Waiting == "done"
+				} else {
+					l.Status = "no such release"
+				}
+			case "repo":
+				if ov == nil {
+					ov = o.Lifecycle.Overview()
+				}
+				l.Status = "not released yet"
+				for _, ro := range ov {
+					if strings.TrimPrefix(ro.Repo, gitserver.SourcePrefix) != l.Ref || len(ro.Envs) == 0 {
+						continue
+					}
+					last := ro.Envs[len(ro.Envs)-1]
+					if last.Current != nil {
+						l.Status, l.Live = "live in "+last.Environment+" ("+last.Current.ReleaseID+")", true
+					} else {
+						l.Status = "not live in " + last.Environment + " yet"
+					}
+				}
+			}
+		}
+		rs[i].Delivery = links
+	}
+	return rs
+}
+
 func (o Options) deliveryFacts(e engagements.Engagement) []engagements.DeliveryFact {
 	out := []engagements.DeliveryFact{}
 	if o.Lifecycle == nil {

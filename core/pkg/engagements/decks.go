@@ -39,6 +39,34 @@ type DeckInput struct {
 	Delivery []DeliveryFact // what runs where
 	Evidence *Evidence      // hand-over: the checked evidence pack
 	Author   string         // display name for the cover; empty: the login
+	// Names maps logins to people's names, so slides say "Jordan Hale",
+	// not "harbour-sponsor".
+	Names map[string]string
+	// Results are the business figures and checks to show the customer:
+	// what the delivered system produces, the security score, the cost.
+	Results []DeckResult
+}
+
+// DeckResult is one figure on the results slide.
+type DeckResult struct {
+	Label  string `json:"label"`
+	Value  string `json:"value"`
+	Source string `json:"source,omitempty"` // where it comes from, for the speaker notes
+}
+
+func (in DeckInput) name(login string) string {
+	if n := in.Names[login]; n != "" {
+		return n
+	}
+	return login
+}
+
+func (in DeckInput) names(logins []string) []string {
+	out := make([]string, len(logins))
+	for i, l := range logins {
+		out[i] = in.name(l)
+	}
+	return out
 }
 
 // SlideOutline is a slide's title and its drafted speaker notes.
@@ -80,12 +108,12 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-func signOffWords(r Requirement) string {
+func signOffWords(r Requirement, in DeckInput) string {
 	switch {
 	case r.SignOff != nil && r.SignOff.Decision == "approve":
-		return "Signed by " + r.SignOff.By + ", " + day(r.SignOff.At)
+		return "Signed by " + in.name(r.SignOff.By) + ", " + day(r.SignOff.At)
 	case r.SignOff != nil:
-		return "Sent back by " + r.SignOff.By
+		return "Sent back by " + in.name(r.SignOff.By)
 	case r.Status == "delivered":
 		return "Waiting for your sign-off"
 	}
@@ -250,7 +278,7 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 	reqRows := func() [][]string {
 		rows := [][]string{}
 		for _, r := range reqs {
-			rows = append(rows, []string{clip(r.Title, 90), priorityWords[r.Priority], statusWords[r.Status], signOffWords(r)})
+			rows = append(rows, []string{clip(r.Title, 90), priorityWords[r.Priority], statusWords[r.Status], signOffWords(r, in)})
 		}
 		return rows
 	}
@@ -271,7 +299,7 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 			facts = append(facts, bullet("Release path: "+strings.Join(e.Environments, " → ")))
 		}
 		if len(e.Team) > 0 {
-			facts = append(facts, bullet("Delivery team: "+strings.Join(e.Team, ", ")))
+			facts = append(facts, bullet("Delivery team: "+strings.Join(in.names(e.Team), ", ")))
 		}
 		l.page("Where we are", fmt.Sprintf("%s in scope, %d signed off, %d waiting for their sign-off. Check the go-live date still holds for them.", plural(len(reqs), "item", "items"), signed, len(waiting)),
 			append([]deck.Element{l.text(48, 108, 864, 190, facts...)},
@@ -345,6 +373,7 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 		l.page("Are we ready?", "Go down the checklist. Anything with a cross needs an owner and a date before we agree to go live.",
 			append([]deck.Element{l.text(48, 108, 864, 150, checks...)},
 				l.kpis(300, [2]string{fmt.Sprintf("%d/%d", mustDone, len(must)), "must-haves delivered"}, [2]string{fmt.Sprint(signed), "items signed off"}, [2]string{fmt.Sprint(live), "environments live"})...)...)
+		l.resultsPage("What the system shows today", "The figures the delivered system produced in its last release, and the checks behind it. Ask the customer to confirm the figures match their own.", in.Results)
 		l.tablePages("Where it runs today", "What is live in each environment, by version. Production changes are approved by the named approvers before they run.", "Nothing is deployed yet.", whereCols, whereHead, whereRows(in.Delivery))
 		steps := []deck.Para{}
 		for i, t := range planSection(plan, "cut-?over|cutover|steps on the day") {
@@ -379,6 +408,7 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 	case "handover":
 		l.title(by, now, fmt.Sprintf("Thank the %s team. Today we hand over: what was delivered, where it runs, and the proof that it was agreed and approved.", e.Customer))
 		l.tablePages("What we delivered", "Every item with who signed it off and when. Each sign-off is signed and can be checked.", "No scope items on record.", reqCols, append(reqHead[:3:3], "Signed off"), reqRows())
+		l.resultsPage("What it delivers", "The business figures from the release now in production, and the checks behind them.", in.Results)
 		l.tablePages("Where it runs", "The versions running in each environment at hand-over.", "Nothing is deployed.", whereCols, whereHead, whereRows(in.Delivery))
 		verified, intact := 0, false
 		if ev := in.Evidence; ev != nil {
@@ -409,11 +439,73 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 		if n == 0 {
 			after = append(after, deck.Para{Text: "Add the runbook and architecture documents in Ops-release.ai.", Size: 16, Color: quiet, Bullet: true})
 		}
-		after = append(after, head("After hand-over", l.primary), bullet("Hypercare: how to reach us, and for how long."), bullet("Who owns each system on your side."))
-		l.page("After hand-over", "Agree the hypercare window and named owners before we close.", l.text(48, 108, 864, 380, after...))
+		after = append(after, head("After hand-over", l.primary))
+		ho := e.Handover
+		if ho != nil && ho.Hypercare != "" {
+			after = append(after, bullet("Hypercare: "+clip(ho.Hypercare, 200)))
+		} else {
+			after = append(after, deck.Para{Text: "Hypercare: how to reach us, and for how long (add it to the engagement in Ops-release.ai).", Size: 16, Color: quiet, Bullet: true})
+		}
+		if ho != nil && len(ho.Owners) > 0 {
+			after = append(after, head("Who owns what on your side", l.primary))
+			for i, o := range ho.Owners {
+				if i == 6 {
+					break
+				}
+				after = append(after, bullet(clip(o, 120)))
+			}
+		} else {
+			after = append(after, deck.Para{Text: "Who owns each system on your side (add the owners to the engagement).", Size: 16, Color: quiet, Bullet: true})
+		}
+		if len(e.Sponsors) > 0 {
+			after = append(after, bullet("Sponsor: "+strings.Join(in.names(e.Sponsors), ", ")))
+		}
+		l.page("After hand-over", "Confirm the hypercare window and the named owners in the room.", l.text(48, 108, 864, 380, after...))
 	}
 	d := l.finish(by, now, in.Notes)
 	return d, l.outline, nil
+}
+
+// resultsPage shows the business figures: the first three as large numbers,
+// all of them in a table, with where each comes from in the notes.
+func (l *layout) resultsPage(title, notes string, rs []DeckResult) {
+	if len(rs) == 0 {
+		return
+	}
+	// The large numbers are the first three measured figures: dates and
+	// versions go to the table.
+	var k [][2]string
+	for _, r := range rs {
+		l := strings.ToLower(r.Label)
+		if len(k) == 3 || !strings.ContainsAny(r.Value, "0123456789") || strings.Contains(l, "as of") || strings.Contains(l, "version") || strings.Contains(l, "date") {
+			continue
+		}
+		k = append(k, [2]string{clip(r.Value, 24), clip(r.Label, 40)})
+	}
+	rows := [][]string{}
+	src := []string{}
+	for _, r := range rs {
+		rows = append(rows, []string{clip(r.Label, 60), clip(r.Value, 60), clip(r.Source, 80)})
+		if r.Source != "" {
+			src = append(src, r.Label+": "+r.Source)
+		}
+	}
+	if len(src) > 0 {
+		notes += " Sources: " + strings.Join(src, "; ") + "."
+	}
+	els := l.kpis(108, k...)
+	if len(rows) <= len(k) {
+		l.page(title, notes, els...)
+		return
+	}
+	if len(rows) > 5 {
+		l.page(title, notes, els...)
+		l.tablePages(title+": every figure", notes, "", []float64{320, 250, 294}, []string{"Figure", "Value", "From"}, rows)
+		return
+	}
+	els = append(els, deck.Element{Table: &deck.Table{X: 48, Y: 272, Widths: []float64{320, 250, 294}, RowH: 34, Size: 12,
+		Rows: append([][]string{{"Figure", "Value", "From"}}, rows...), Header: l.primary, Stripe: "F5F6F8"}})
+	l.page(title, notes, els...)
 }
 
 // planSection is the items under the headings of a Markdown plan that match

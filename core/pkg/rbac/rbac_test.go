@@ -171,3 +171,28 @@ func TestExtensionDecidesFirst(t *testing.T) {
 		t.Fatal("extension ignored")
 	}
 }
+
+func TestNamesAreKeptAndValidated(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetName("jordan", "Jordan Hale", "tarun"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetName("jordan", "bad;name", "tarun"); err == nil {
+		t.Fatal("a name with ; was accepted")
+	}
+	if err := s.SetName("group:x", "X", "tarun"); err == nil {
+		t.Fatal("a group was named")
+	}
+	s2, _ := Open(dir)
+	if s2.Names()["jordan"] != "Jordan Hale" {
+		t.Fatalf("not kept: %v", s2.Names())
+	}
+	_ = s2.SetName("jordan", "", "tarun")
+	if _, ok := s2.Names()["jordan"]; ok {
+		t.Fatal("not removed")
+	}
+}

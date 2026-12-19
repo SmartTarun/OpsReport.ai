@@ -98,9 +98,10 @@ type Service struct {
 	path   string
 	now    func() time.Time
 
-	mu       sync.Mutex
-	data     data
-	onQueued []func(Deployment)
+	mu         sync.Mutex
+	data       data
+	onQueued   []func(Deployment)
+	onFinished []func(Deployment)
 }
 
 type data struct {
@@ -154,6 +155,15 @@ func (s *Service) OnQueued(fn func(Deployment)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onQueued = append(s.onQueued, fn)
+}
+
+// OnFinished registers fn, called (outside the service lock) when a
+// deployment succeeds or fails. Engagements use it to mark requirements
+// delivered when the release that delivers them reaches its last environment.
+func (s *Service) OnFinished(fn func(Deployment)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFinished = append(s.onFinished, fn)
 }
 
 func (s *Service) fire(ds ...Deployment) {
@@ -614,7 +624,13 @@ func (s *Service) Finish(depID string, o Outcome) (Deployment, error) {
 		nd = cloneDep(next)
 	}
 	cfg := r.ConfigDigest
+	done := slices.Clone(s.onFinished)
 	s.mu.Unlock()
+	defer func() {
+		for _, h := range done {
+			h(dep)
+		}
+	}()
 	_ = s.record("deployment."+string(dep.Status), "oprelease", map[string]string{"deployment": dep.ID, "release": dep.ReleaseID,
 		"environment": dep.Environment, "run": dep.RunID, "bundle": dep.BundleDigest, "configDigest": cfg, "reason": dep.Reason})
 	if next != nil {
@@ -705,6 +721,95 @@ func (s *Service) Inbox(user string) []InboxItem {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Deployment.ID < out[j].Deployment.ID })
 	return out
+}
+
+// NextStep is where a release goes next and what it is waiting for.
+type NextStep struct {
+	Environment string `json:"environment,omitempty"`
+	// Waiting is one of: promotion (someone must promote it), approval,
+	// deploying, failed (the last attempt failed or was rejected), done
+	// (it reached the last environment).
+	Waiting string `json:"waiting"`
+	Detail  string `json:"detail"`
+}
+
+// Next reports a release's next step.
+func (s *Service) Next(releaseID string) (NextStep, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.data.Releases[releaseID]
+	if !ok {
+		return NextStep{}, ErrNotFound
+	}
+	return s.nextLocked(r), nil
+}
+
+func (s *Service) nextLocked(r *Release) NextStep {
+	latest := map[string]*Deployment{}
+	for _, d := range s.data.Deployments {
+		if d.ReleaseID == r.ID && (latest[d.Environment] == nil || d.ID > latest[d.Environment].ID) {
+			latest[d.Environment] = d
+		}
+	}
+	for i, env := range r.Phases {
+		d := latest[env]
+		switch {
+		case d == nil && i == 0:
+			return NextStep{Environment: env, Waiting: "deploying", Detail: "waiting to start in " + env}
+		case d == nil:
+			if e, _ := s.cfg.Environment(env); e.AutoPromote {
+				return NextStep{Environment: env, Waiting: "deploying", Detail: "starting in " + env}
+			}
+			return NextStep{Environment: env, Waiting: "promotion", Detail: "succeeded in " + r.Phases[i-1] + "; waiting for someone to promote it to " + env}
+		case d.Status == AwaitingApproval:
+			return NextStep{Environment: env, Waiting: "approval", Detail: fmt.Sprintf("%d of %d approvals for %s", len(d.Approvers), d.Required, env)}
+		case d.Status == Queued || d.Status == Running:
+			return NextStep{Environment: env, Waiting: "deploying", Detail: "deploying to " + env}
+		case d.Status == Failed || d.Status == Rejected:
+			return NextStep{Environment: env, Waiting: "failed", Detail: env + " " + string(d.Status) + ": " + d.Reason}
+		}
+	}
+	return NextStep{Waiting: "done", Detail: "live in " + r.Phases[len(r.Phases)-1]}
+}
+
+// Promotion is a release waiting for someone to promote it.
+type Promotion struct {
+	Release Release  `json:"release"`
+	Next    NextStep `json:"next"`
+}
+
+// Promotions lists, per repository, the newest release that is waiting for
+// a person to promote it.
+func (s *Service) Promotions() []Promotion {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	newest := map[string]*Release{}
+	for _, r := range s.data.Releases {
+		n := s.nextLocked(r)
+		if n.Waiting != "promotion" || s.supersededLocked(r, n.Environment) {
+			continue
+		}
+		if o := newest[r.Repo]; o == nil || r.ID > o.ID {
+			newest[r.Repo] = r
+		}
+	}
+	out := []Promotion{}
+	for _, r := range newest {
+		out = append(out, Promotion{Release: cloneRel(r), Next: s.nextLocked(r)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Release.ID < out[j].Release.ID })
+	return out
+}
+
+// supersededLocked reports whether a newer release of the same repository
+// is already in env (or on its way): promoting the older one would go back.
+func (s *Service) supersededLocked(r *Release, env string) bool {
+	for _, d := range s.data.Deployments {
+		if d.Repo == r.Repo && d.Environment == env && d.ReleaseID > r.ID && d.Status.Active() {
+			return true
+		}
+	}
+	return false
 }
 
 // EnvState is what is live in one environment of a repo.

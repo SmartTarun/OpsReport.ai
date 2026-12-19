@@ -360,3 +360,54 @@ func (f *appFixture) waitRun(depID string) Run {
 	}
 	return Run{}
 }
+
+// An application that requires its infrastructure waits, without building
+// or taking a lock, until that repository has a verified release in the
+// same environment.
+func TestApp_RequiresInfrastructureReleasedFirst(t *testing.T) {
+	f := newAppFixture(t, Config{})
+	yml, _ := os.ReadFile(filepath.Join(f.repo, ".oprelease.yml"))
+	writeFiles(t, f.repo, map[string]string{".oprelease.yml": string(yml) + "requires:\n  - repo: o/orders-infra\n    why: the reports bucket\n"})
+	r := f.run(f.commit("v1"), "dev")
+	if r.Status != StatusBlocked || !strings.Contains(r.Reason, "waiting for o/orders-infra to be released in dev (the reports bucket)") ||
+		len(r.Locks) != 0 || f.deployed("dev") != "" {
+		t.Fatalf("%s: %s locks=%v deployed=%q", r.Status, r.Reason, r.Locks, f.deployed("dev"))
+	}
+	if err := f.e.store.SetKnownGood(KnownGood{Repo: "hosted:o/orders-infra", Environment: "dev", Commit: strings.Repeat("b", 40)}); err != nil {
+		t.Fatal(err)
+	}
+	r = f.run(f.commit("v2"), "dev")
+	if r.Status != StatusSucceeded || f.deployed("dev") != "v2" {
+		t.Fatalf("%s: %s", r.Status, r.Reason)
+	}
+	found := false
+	for _, s := range r.Steps {
+		if s.Name == "requires" && s.Status == "ok" && strings.Contains(s.Detail, "o/orders-infra at bbbbbbb") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("steps = %+v", r.Steps)
+	}
+	// another environment still waits
+	if r := f.run(f.commit("v3"), "qa"); r.Status != StatusBlocked {
+		t.Fatalf("qa: %s %s", r.Status, r.Reason)
+	}
+}
+
+func TestReadResultsKeepsFileOrder(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "summary.json")
+	os.WriteFile(p, []byte(`{"version":"1.0.2","monthly_rent":470310.87,"exceptions":0,"nested":{"x":1},"alerts":5,"ok":true}`), 0o644)
+	got := readResults(p)
+	var s []string
+	for _, r := range got {
+		s = append(s, r.Key+"="+r.Value)
+	}
+	if strings.Join(s, " ") != "version=1.0.2 monthly_rent=470310.87 exceptions=0 alerts=5 ok=true" {
+		t.Fatalf("%v", s)
+	}
+	os.WriteFile(p, []byte(`[1,2]`), 0o644)
+	if readResults(p) != nil || readResults(p+".missing") != nil {
+		t.Fatal("not an object")
+	}
+}

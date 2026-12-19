@@ -174,6 +174,18 @@ func (c *Client) GetObject(ctx context.Context, bucket, key string) ([]byte, err
 	return raw, err
 }
 
+// PutObject uploads one object, signed with SigV4. contentType may be empty.
+// The bucket's default encryption applies; AES256 is asked for explicitly so
+// an upload never lands unencrypted.
+func (c *Client) PutObject(ctx context.Context, bucket, key, contentType string, body []byte) error {
+	h := http.Header{"X-Amz-Server-Side-Encryption": {"AES256"}}
+	if contentType != "" {
+		h.Set("Content-Type", contentType)
+	}
+	_, _, err := c.do(ctx, "s3", http.MethodPut, s3Path(bucket, key), "", h, body)
+	return err
+}
+
 // HeadObject returns nil if the object exists.
 func (c *Client) HeadObject(ctx context.Context, bucket, key string) error {
 	_, _, err := c.do(ctx, "s3", http.MethodHead, s3Path(bucket, key), "", nil, nil)

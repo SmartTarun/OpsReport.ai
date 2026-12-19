@@ -60,12 +60,24 @@ type File struct {
 	Cost         cost.Budget            `yaml:"cost" json:"cost"`
 	Monitoring   Monitoring             `yaml:"monitoring" json:"monitoring"`
 	Environments map[string]Environment `yaml:"environments" json:"environments,omitempty"`
+	// Requires names repositories that must already be released, and
+	// verified, in the same environment: an application waits for its
+	// infrastructure.
+	Requires []Require `yaml:"requires" json:"requires,omitempty"`
 
 	// Application pipelines (kind: app) only.
 	Build   []Step  `yaml:"build" json:"build,omitempty"`
 	Package Package `yaml:"package" json:"package,omitempty"`
 	Deploy  *Deploy `yaml:"deploy" json:"deploy,omitempty"`
 }
+
+// Require is one repository a release depends on.
+type Require struct {
+	Repo string `yaml:"repo" json:"repo"` // owner/name
+	Why  string `yaml:"why" json:"why,omitempty"`
+}
+
+var requireRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // The two pipeline kinds. An infrastructure pipeline releases Terraform
 // workspaces; an application pipeline builds, tests and deploys code.
@@ -106,6 +118,10 @@ func (s Step) TimeoutOr(def time.Duration) time.Duration {
 // package: it is built once.
 type Package struct {
 	Paths []string `yaml:"paths" json:"paths,omitempty"` // files or directories, relative to the repository
+	// Results is a JSON file in the package with the business figures the
+	// release produced (a flat object, e.g. {"monthly_rent": 470310.87}).
+	// They appear on the run and in the client decks.
+	Results string `yaml:"results" json:"results,omitempty"`
 }
 
 // Deploy is the command that deploys the package to one environment. It runs
@@ -295,6 +311,14 @@ func (f File) validate() []Problem {
 		add("kind", "must be infra (Terraform) or app (build, test and deploy code)")
 		return ps
 	}
+	if len(f.Requires) > 5 {
+		add("requires", "at most 5 repositories")
+	}
+	for i, rq := range f.Requires {
+		if !requireRE.MatchString(rq.Repo) {
+			add(fmt.Sprintf("requires[%d].repo", i), "must be owner/name, e.g. maya/leasing-infra")
+		}
+	}
 	for i, g := range append(append([]string{}, f.Trigger.Branches...), f.Trigger.Paths...) {
 		if _, err := globRE(g); err != nil || g == "" {
 			add(fmt.Sprintf("trigger[%d]", i), "invalid pattern %q", g)
@@ -452,6 +476,9 @@ func (f File) validate() []Problem {
 func (f File) validateApp() []Problem {
 	var ps []Problem
 	add := func(p, m string, a ...any) { ps = append(ps, Problem{Path: p, Message: fmt.Sprintf(m, a...)}) }
+	if r := f.Package.Results; r != "" && (strings.HasPrefix(r, "/") || strings.Contains(r, "..") || !strings.HasSuffix(r, ".json")) {
+		add("package.results", "a .json file inside the package, e.g. dist/summary.json")
+	}
 	timeout := func(p, v string) {
 		if v == "" {
 			return

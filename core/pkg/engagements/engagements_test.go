@@ -421,3 +421,88 @@ func TestSearchExpandsAcronyms(t *testing.T) {
 		t.Fatalf("budget found %+v", h)
 	}
 }
+
+func TestDeliveryLinksAndMarkDelivered(t *testing.T) {
+	s, e := newDeliverySvc(t)
+	r, err := s.AddRequirement(e.ID, Requirement{Title: "Rent roll to the cent", Priority: "must",
+		Delivery: []DeliveryLink{{Kind: "release", Ref: "rel-000013", Status: "client-sent status is dropped"}, {Kind: "test", Ref: "test.sh: HPT-0401 48.69"}, {Kind: "repo", Ref: " "}}}, "maya")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Delivery) != 2 || r.Delivery[0].Status != "" {
+		t.Fatalf("links = %+v", r.Delivery)
+	}
+	for _, bad := range []DeliveryLink{{Kind: "ticket", Ref: "X-1"}, {Kind: "url", Ref: "ftp://x"}} {
+		if _, err := s.AddRequirement(e.ID, Requirement{Title: "x", Delivery: []DeliveryLink{bad}}, "maya"); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	// proposed: the scope is not agreed, so a release does not deliver it
+	if got := s.MarkDelivered("rel-000013", "live in prod"); len(got) != 0 {
+		t.Fatalf("proposed requirement delivered: %+v", got)
+	}
+	r.Status = "agreed"
+	if _, err := s.UpdateRequirement(e.ID, r.ID, r, "maya"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.MarkDelivered("rel-000099", "live in prod"); len(got) != 0 {
+		t.Fatal("another release delivered it")
+	}
+	got := s.MarkDelivered("rel-000013", "live in prod")
+	if len(got) != 1 || got[0].Status != "delivered" {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := s.SignOffRequirement(e.ID, r.ID, "sponsor", "approve", "matches finance"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.MarkDelivered("rel-000013", "again"); len(got) != 0 {
+		t.Fatal("a signed-off requirement went back to delivered")
+	}
+	log, _ := s.Audit(e.ID)
+	found := false
+	for _, en := range log {
+		if en.Kind == "requirement.updated" && en.Detail["actor"] == "oprelease" && en.Detail["release"] == "rel-000013" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("automatic delivery is not in the audit trail")
+	}
+}
+
+func TestSignOffBeforeDeliveryExplainsTheScopeSignOff(t *testing.T) {
+	s, e := newDeliverySvc(t)
+	r, _ := s.AddRequirement(e.ID, Requirement{Title: "Alerts", Priority: "must"}, "maya")
+	_, err := s.SignOffRequirement(e.ID, r.ID, "sponsor", "approve", "")
+	if err == nil || !strings.Contains(err.Error(), "use the scope sign-off") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHandoverAndContractCategory(t *testing.T) {
+	s, e := newDeliverySvc(t)
+	in := e
+	in.Handover = &Handover{Hypercare: " 4 weeks, weekdays 8-18 ", Owners: []string{"Lease engine: Finance systems", " "}}
+	out, err := s.Update(e.ID, in, "maya")
+	if err != nil || out.Handover == nil || out.Handover.Hypercare != "4 weeks, weekdays 8-18" || len(out.Handover.Owners) != 1 {
+		t.Fatalf("%+v %v", out.Handover, err)
+	}
+	in.Handover = nil // a client that does not send it keeps it
+	if out, _ = s.Update(e.ID, in, "maya"); out.Handover == nil {
+		t.Fatal("hand-over details lost")
+	}
+	if _, err := s.AddDocument(e.ID, "lease.txt", "contract", []byte("Tenant: Northwind. Base Rent $42.00 per square foot."), "maya"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newDeliverySvc(t *testing.T) (*Service, Engagement) {
+	t.Helper()
+	s, _ := open(t)
+	e, err := s.Create(Engagement{Name: "Lease operations", Customer: "Harbourline Properties", Environments: []string{"dev", "prod"},
+		Sponsors: []string{"sponsor"}}, "maya")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, e
+}

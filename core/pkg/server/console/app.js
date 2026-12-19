@@ -83,7 +83,7 @@ function envCard(repo, es, next, envInfo) {
     h("a", { href: "#/releases/" + lat.releaseId, class: "mono" }, short(lat.commit, 8)), " ", chip(lat.status),
     lat.status === "awaiting_approval" ? h("span", { class: "mute" }, ` ${lat.approvers.length}/${lat.requiredApprovals}`) : null));
   if (cur && next && !(next.latest && next.latest.releaseId === cur.releaseId && next.latest.status !== "failed" && next.latest.status !== "rejected")) {
-    box.append(h("div", { style: "margin-top:8px" }, canRelease(repo, next.environment, "release.promote")
+    box.append(h("div", { style: "margin-top:8px" }, canRelease(repo.repo, next.environment, "release.promote")
       ? h("button", { class: "primary", onclick: () => promote(cur.releaseId, next.environment) }, "Promote to " + next.environment)
       : h("span", { class: "small mute" }, "Ready for " + next.environment + " (your role cannot promote here)")));
   }
@@ -101,11 +101,18 @@ async function promote(releaseId, env) {
 // ---------- Approvals ----------
 async function viewApprovals() {
   if (!features.lifecycles) return page("Approvals", "Lifecycles are not enabled on this server.");
-  const items = (await api("/api/approvals")) || [];
+  const [items, promos] = await Promise.all([api("/api/approvals").then((x) => x || []), api("/api/promotions").then((x) => x || []).catch(() => [])]);
   setBadge(items.filter((i) => i.canDecide).length);
-  if (!items.length) return page("Approvals", "Deployments waiting for your signed decision.", h("div", { class: "card empty" }, "Inbox zero. Nothing is waiting for approval."));
+  const waiting = promos.length ? h("div", { class: "card" }, h("b", {}, "Waiting to be promoted"),
+    h("div", { class: "small mute", style: "margin:4px 0 8px" }, "These releases passed their last environment and stop until someone promotes them."),
+    ...promos.map((p) => h("div", { class: "row", style: "margin-top:6px" },
+      h("span", { class: "grow" }, h("a", { href: "#/releases/" + p.release.id }, p.release.id), " · ", repoName(p.release.repo), " · ", p.next.detail),
+      canRelease(p.release.repo, p.next.environment, "release.promote")
+        ? h("button", { class: "primary", onclick: () => promote(p.release.id, p.next.environment) }, "Promote to " + p.next.environment)
+        : h("span", { class: "small mute" }, "your role cannot promote here")))) : null;
+  if (!items.length) return page("Approvals", "Deployments waiting for your signed decision.", waiting, h("div", { class: "card empty" }, "Inbox zero. Nothing is waiting for approval."));
   page("Approvals", ["Each decision is ", term("signed and tamper-proof", "DSSE envelope, Ed25519 signature"), ", tied to this release's exact code and ", term("settings fingerprint", "configuration digest"), ", and written to the audit trail."],
-    ...items.map(approvalCard));
+    waiting, ...items.map(approvalCard));
 }
 
 function approvalCard(it) {
@@ -141,7 +148,7 @@ async function viewReleases() {
 }
 
 async function viewRelease(id) {
-  const { release: r, deployments } = await api("/api/releases/" + id);
+  const { release: r, deployments, next } = await api("/api/releases/" + id);
   const byEnv = Object.fromEntries(r.phases.map((p) => [p, deployments.filter((d) => d.environment === p)]));
   const sections = await Promise.all(r.phases.map(async (env) => {
     const ds = byEnv[env];
@@ -164,6 +171,9 @@ async function viewRelease(id) {
     return box;
   }));
   page("Release " + r.id, `${repoName(r.repo)} · ${r.branch} · commit ${short(r.commit, 12)} · pushed by ${r.pusher}`,
+    next ? h("div", { class: "card" }, h("b", {}, "Next: "), next.detail,
+      next.waiting === "promotion" && canRelease(r.repo, next.environment, "release.promote")
+        ? h("button", { class: "primary", style: "margin-left:12px", onclick: () => promote(r.id, next.environment) }, "Promote to " + next.environment) : null) : null,
     h("div", { class: "card small" }, h("div", {}, term("Release path", "lifecycle"), " ", h("b", {}, r.lifecycle), ": ", r.phases.join(" → ")),
       r.configDigest ? h("div", {}, term("Settings fingerprint", "pinned configuration digest"), " ", h("code", {}, r.configDigest)) : h("div", { class: "mute" }, "The settings are fixed at the first successful deployment."),
       r.configRootHashes ? Object.entries(r.configRootHashes).map(([ws, hh]) => h("div", { class: "mute" }, ws, ": ", h("code", {}, short(hh, 16)))) : null),
