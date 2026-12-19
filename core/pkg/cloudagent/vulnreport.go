@@ -289,6 +289,9 @@ func (vr VulnReport) Markdown() string {
 		if it.Installed != "" {
 			what += " " + it.Installed
 		}
+		if it.Kind != "package" && len(it.Where) > 0 {
+			what = it.Where[0]
+		}
 		if what == "" {
 			what = it.Kind
 		}

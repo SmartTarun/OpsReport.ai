@@ -111,7 +111,7 @@ func cloudScan(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		d, _ := rep.Digest()
 		fmt.Fprintf(stdout, "Score %d/100 · %d resources on %s · report %s\n", rep.Score, rep.Resources, strings.Join(rep.Clouds, ", "), d)
 		fmt.Fprintf(stdout, "Security: %v  Vulnerabilities: %v  Savings: %.2f %s a month  Anomalies: %d\n\n",
-			rep.Summary.Security, rep.Summary.Vulnerabilities, rep.Summary.MonthlySavings, rep.Summary.Currency, rep.Summary.Anomalies)
+			bySeverity(rep.Summary.Security), bySeverity(rep.Summary.Vulnerabilities), rep.Summary.MonthlySavings, rep.Summary.Currency, rep.Summary.Anomalies)
 		rows := [][]string{}
 		for _, f := range rep.Findings {
 			save := ""
@@ -219,4 +219,18 @@ func qeReview(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return exitDenied
 	}
 	return exitOK
+}
+
+// bySeverity writes counts worst first, e.g. "6 critical, 3 high".
+func bySeverity(m map[string]int) string {
+	var parts []string
+	for _, s := range []string{"critical", "high", "medium", "low", "info"} {
+		if m[s] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", m[s], s))
+		}
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ", ")
 }
