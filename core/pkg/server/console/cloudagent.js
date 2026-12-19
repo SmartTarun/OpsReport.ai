@@ -171,7 +171,7 @@ function vulnCard(res) {
       ...v.upgrades.slice(0, 8).map((u) => h("tr", {}, h("td", {}, h("code", {}, u.package)), h("td", {}, u.from || ""), h("td", {}, u.to), h("td", {}, String(u.fixes)), h("td", {}, sevChip(u.worst)))))) : null,
     h("table", {}, h("tr", {}, ...["ID", "Severity", "Package or check", "First seen", "Due", "Status"].map((x) => h("th", {}, x))),
       ...v.items.slice(0, 25).map((it) => h("tr", {}, h("td", {}, h("code", {}, it.id)), h("td", {}, sevChip(it.severity)),
-        h("td", { class: "small" }, [it.package, it.installed].filter(Boolean).join(" ") || it.kind), h("td", { class: "small" }, day(it.firstSeen)), h("td", { class: "small" }, day(it.dueBy)),
+        h("td", { class: "small" }, (it.kind !== "package" && it.where && it.where[0]) || [it.package, it.installed].filter(Boolean).join(" ") || it.kind), h("td", { class: "small" }, day(it.firstSeen)), h("td", { class: "small" }, day(it.dueBy)),
         h("td", {}, it.accepted ? h("span", { class: "chip" }, "accepted") : it.overdue ? h("span", { class: "chip failed" }, "overdue") : it.new ? h("span", { class: "chip queued" }, "new") : "open")))),
     v.items.length > 25 ? h("div", { class: "small mute" }, `and ${v.items.length - 25} more in the download`) : null,
     h("div", { class: "row" },
