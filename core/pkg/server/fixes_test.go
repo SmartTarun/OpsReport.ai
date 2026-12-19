@@ -83,3 +83,16 @@ func TestNewPersonJoinsFromTheAdminPage(t *testing.T) {
 		t.Fatalf("name %q", got)
 	}
 }
+
+func TestDeckFigureLabels(t *testing.T) {
+	for in, want := range map[string]string{"cam_balance": "CAM balance", "asof": "Figures as of", "monthly_rent": "Monthly rent", "alerts": "Alerts"} {
+		if got := humanKey(in); got != want {
+			t.Errorf("humanKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[[2]string]string{{"monthly_rent", "470310.87"}: "470,310.87", {"leases", "12"}: "12", {"version", "1.0.3"}: "1.0.3", {"x", "-5160"}: "-5,160", {"asof", "2026-12-31"}: "2026-12-31"} {
+		if got := figure(in[0], in[1]); got != want {
+			t.Errorf("figure(%v) = %q, want %q", in, got, want)
+		}
+	}
+}

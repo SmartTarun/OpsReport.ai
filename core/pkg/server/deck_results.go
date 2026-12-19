@@ -88,18 +88,32 @@ func (o Options) releaseResults(e engagements.Engagement) []engagements.DeckResu
 			src = repo + " at " + rn.Commit[:min(7, len(rn.Commit))]
 		}
 		for _, it := range rn.Package.Results {
+			if k := strings.ToLower(it.Key); k == "status" || k == "ok" || k == "health" {
+				continue // a health flag, not a business figure
+			}
 			out = append(out, engagements.DeckResult{Label: humanKey(it.Key), Value: figure(it.Key, it.Value), Source: src})
 		}
 	}
 	return out
 }
 
+// humanKey turns "cam_balance" into "CAM balance" and "asof" into "As of".
 func humanKey(k string) string {
-	k = strings.NewReplacer("_", " ", "-", " ").Replace(k)
-	if k == "" {
-		return k
+	switch strings.ToLower(k) {
+	case "asof", "as_of":
+		return "Figures as of"
 	}
-	return strings.ToUpper(k[:1]) + k[1:]
+	words := strings.Fields(strings.NewReplacer("_", " ", "-", " ").Replace(k))
+	for i, w := range words {
+		if len(w) <= 4 && slices.Contains([]string{"cam", "cpi", "noi", "sla", "kpi", "api", "id", "usd", "eur", "gbp", "gl", "ar", "ap"}, strings.ToLower(w)) {
+			words[i] = strings.ToUpper(w)
+		}
+	}
+	s := strings.Join(words, " ")
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // figure writes a number with thousands separators ("470,310.87").
