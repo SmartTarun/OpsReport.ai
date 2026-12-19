@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/SmartTarun/OpsReport.ai/core/internal/flock"
 )
@@ -105,4 +106,29 @@ func writeFileSync(path string, b []byte) error {
 		return err
 	}
 	return f.Close()
+}
+
+// List returns every record, sorted by key.
+func (s *FileStore) List(context.Context) ([]Lease, error) {
+	names, err := filepath.Glob(filepath.Join(s.dir, "*.lease.json"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Lease, 0, len(names))
+	for _, n := range names {
+		b, err := os.ReadFile(n)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var l Lease
+		if err := json.Unmarshal(b, &l); err != nil {
+			return nil, fmt.Errorf("lease: corrupt record %s: %w", n, err)
+		}
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
 }
