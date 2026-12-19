@@ -83,6 +83,20 @@ Enterprise. Features never move from Community to Enterprise.
 - Start page: `/` opens the console for signed-in users and a styled sign-in page otherwise; probes and runs moved to `/runs`.
 - Community edition: it covers the engagements on one server. Reporting across teams or tenants stays Enterprise.
 
+### Slice 7a: database plugins, data assistant and dashboards (unreleased)
+- `core/pkg/connectors`: pluggable data source contract (`Connector`, `Session`) and the connection service. The console form is generated from the connector's description, so Snowflake, MongoDB and others need a new `Connector` and one line in `oprelease-server`. A saved password is only used with the host and settings it was saved with.
+- `core/pkg/connectors/postgres`: connection test (warns about roles that can write), schema, table and column browsing, read-only queries. Writes are refused by the server itself: one statement, READ ONLY transaction, always rolled back. Verified TLS by default; time, row and size limits.
+- `core/pkg/secretbox`: AES-256-GCM for secrets at rest, bound to their record.
+- Business notes per connection: what the data means (terms, joins, how revenue is worked out). The team writes them, or drafts them with AI from the schema.
+- `core/pkg/connectors/ask`, the data assistant: answers a question in plain words by writing one read-only query from the schema and the notes, runs it through the connection service (read-only, limited, audited with `via: assistant`), and retries once with the database's error. It also suggests dashboard tiles (each dry-run before it is offered) and drafts notes. The schema always goes into the prompt; rows go in only when the model runs on this machine (`llm.KeepsDataLocal`: a local Ollama), otherwise the answer is a table without a narrative and says so. It uses the AI provider chosen under Settings.
+- Dashboards: tiles of saved queries shown as a number, bar chart, line chart or table, added from any result or answer, or from the assistant's suggestions. Every refresh is an audited query.
+- API: `/api/connectors`, `/api/connections/...` (`/notes`, `/tiles`, `/tiles/{id}/run`, `/ask`, `/suggest-tiles`, `/describe`). Console: Data section with Databases and Dashboards.
+- Roles: `data.query` (FDE and up) browses, queries, asks and builds dashboards; `data.manage` (delivery lead, team admin, admin) adds, changes and removes connections. Customer accounts never reach a connection.
+- Every query is in a hash-chained audit trail (`$OPRELEASE_DATA_DIR/connections/audit.jsonl`) by digest, without its text. It is not on the Evidence page yet.
+- Config: `OPRELEASE_CONNECTIONS` (default true), `OPRELEASE_SECRETS_KEY` or `_FILE` (the same key as AI provider keys, 32 bytes in base64; default: generated in `$OPRELEASE_DATA_DIR/connections/secrets.key`. Back it up: without it saved passwords cannot be read, and the console asks for them again).
+- Connections are not yet scoped to an engagement or team; managed credentials and per-team access are Enterprise.
+- Local database with fictional data: `make postgres-up`; tests: `make postgres-test`.
+
 ### Slice 1f and 1g (unreleased)
 - `core/pkg/engagements`: engagements, documents (text extraction for pdf/docx/md/txt/csv/json/yaml/tf/...), BM25 search, business requirements with signed sign-off bound to their wording, deliverables (draft, signed off, applied with digest re-check), chat history, hash-chained audit and the evidence pack.
 - `core/pkg/assistant`: Ollama provider (`OPRELEASE_AI_URL`, `OPRELEASE_AI_MODEL`, `off`), offline answers from search and live facts, grounded prompts with [D]/[R]/[L] citations, pipeline drafting (model output validated with one retry, deterministic rules otherwise), go-live plan.

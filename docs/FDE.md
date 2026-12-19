@@ -23,6 +23,8 @@ Oprelease puts the whole engagement in one place.
 | Stay in control | Nothing the assistant drafts is used until a person signs it off; it is then committed to a review branch, never straight to production |
 | Ship safely | The same signed release goes dev to QA to production, with signed approvals, policy and cost gates, environment locks, health checks and automatic rollback |
 | See how it all connects | **Engagement map**: customer, documents, requirements, deliverables, repositories, environments and people, linked in the data layer with full history |
+| Look into the customer's data | **Data, Databases**: connect PostgreSQL, browse schemas and tables, run read-only queries, keep business notes, or ask a question in plain words and the assistant writes the query; passwords are encrypted and every query is recorded |
+| Show the customer's figures | **Data, Dashboards**: tiles from any query or answer as a number, bar chart, line chart or table; the assistant can suggest tiles |
 | Prove it | **Compliance evidence** pack: every sign-off and approval re-verified, signed policy attestations, and a tamper-evident audit trail, downloadable as one file |
 | Write the code | A built-in editor with file explorer, tabs, search, source control, command palette and live pipeline validation |
 

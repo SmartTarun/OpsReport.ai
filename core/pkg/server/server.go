@@ -27,6 +27,8 @@
 //	GET  /api/repos, POST /api/repos       hosted repositories
 //	GET  /api/repos/{owner}/{name}[/tree|/blob]
 //	GET|POST /api/tokens, DELETE /api/tokens/{id}
+//	GET  /api/connectors, /api/connections[/{id}[/schemas|/tables|/columns]]
+//	POST /api/connections[/test|/{id}/test|/{id}/query], PUT|DELETE /api/connections/{id}
 //	/git/{owner}/{name}.git                Git smart HTTP (basic auth: user + token)
 package server
 
@@ -39,6 +41,8 @@ import (
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors/ask"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/ghlogin"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
@@ -71,9 +75,11 @@ type Options struct {
 	Graph     *graph.Store      // release graph read model (nil = off)
 	GraphSync *graphsync.Syncer // indexer behind POST /api/graph/sync
 
-	Engagements *engagements.Service // FDE workspace: customer engagements (nil = off)
-	Assistant   *assistant.Assistant // engagement assistant (nil = off)
-	Reindex     func()               // asks the graph indexer for a pass (optional)
+	Engagements   *engagements.Service // FDE workspace: customer engagements (nil = off)
+	Assistant     *assistant.Assistant // engagement assistant (nil = off)
+	Connections   *connectors.Service  // customers' databases, read-only (nil = off)
+	DataAssistant *ask.Assistant       // questions, tiles and notes about a connection's data (nil = no model)
+	Reindex       func()               // asks the graph indexer for a pass (optional)
 
 	AISettings *llm.Store  // which model answers, with its key (nil = off)
 	AIDefault  *llm.Config // the model used when nothing is saved (nil = none), for the form
@@ -131,6 +137,7 @@ func Handler(o Options) http.Handler {
 	o.registerRBAC(mux)
 	o.registerPermissions(mux)
 	o.registerAgent(mux)
+	o.registerConnections(mux)
 	mux.HandleFunc("GET /{$}", o.landing)
 	mux.HandleFunc("GET /runs", o.runsPage)
 	return securityHeaders(mux)

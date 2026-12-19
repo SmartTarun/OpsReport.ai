@@ -1,0 +1,28 @@
+# Local PostgreSQL with a fictional customer database (Acme Retail) to try
+# the Data page's database connections and to run the connector's tests.
+#   make postgres-up      # or: docker compose -f deploy/postgres/docker-compose.yml up -d --wait
+# Bound to this machine only. The passwords are for this throwaway database:
+# never reuse them.
+name: oprelease-postgres
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_USER: acme_owner
+      POSTGRES_PASSWORD: acme-owner-local-only
+      POSTGRES_DB: acme_retail
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, not the socket: the server that runs the init scripts listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "acme_owner", "-d", "acme_retail"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  data:

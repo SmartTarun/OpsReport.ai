@@ -28,6 +28,9 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors/ask"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors/postgres"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
@@ -42,6 +45,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/secretbox"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/server"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
@@ -377,6 +381,26 @@ func run() error {
 		opts.Assistant = &assistant.Assistant{Eng: es, LLM: model, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: catalog.List, SchemaURL: schemaURL}
 		// Load the local model now, so the first question does not wait for it.
 		go opts.Assistant.WarmUp(context.Background())
+	}
+	// Customers' databases, read-only. Passwords are sealed with a master key:
+	// set OPRELEASE_SECRETS_KEY (or _FILE) to keep it away from the data.
+	if env("OPRELEASE_CONNECTIONS", "true") == "true" {
+		key := aiKey // the same OPRELEASE_SECRETS_KEY as the AI provider keys
+		if key == nil {
+			if key, err = secretbox.LoadOrCreateKey(filepath.Join(dataDir, "connections", "secrets.key")); err != nil {
+				return err
+			}
+		}
+		box, err := secretbox.New(key)
+		if err != nil {
+			return err
+		}
+		if opts.Connections, err = connectors.Open(filepath.Join(dataDir, "connections"), box, postgres.Connector{}); err != nil {
+			return err
+		}
+		// The data assistant uses the same model as the engagement assistant.
+		// Rows go into a prompt only when that model runs on this machine.
+		opts.DataAssistant = &ask.Assistant{Data: opts.Connections, LLM: model}
 	}
 	// Release graph: an embedded SQLite read model (no extra service to run,
 	// works air-gapped). The systems of record stay authoritative.
