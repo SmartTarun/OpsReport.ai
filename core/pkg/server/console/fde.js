@@ -8,7 +8,7 @@
 "use strict";
 
 const STAGES = ["discovery", "build", "go-live", "hypercare", "closed"];
-const DOC_CATS = [["sow", "Statement of work"], ["requirements", "Requirements"], ["architecture", "Architecture"], ["meeting-notes", "Meeting notes"], ["runbook", "Runbook"], ["other", "Other"]];
+const DOC_CATS = [["sow", "Statement of work"], ["requirements", "Requirements"], ["contract", "Contract or lease"], ["architecture", "Architecture"], ["meeting-notes", "Meeting notes"], ["runbook", "Runbook"], ["other", "Other"]];
 const REQ_STATUS = ["proposed", "agreed", "in-progress", "delivered"];
 const engHref = (id, tab) => `#/engagements/${encodeURIComponent(id)}${tab ? "/" + tab : ""}`;
 const stageChip = (s) => h("span", { class: "chip st-" + s }, s);
@@ -262,8 +262,23 @@ async function tabOverview(body, e) {
       cust ? null : [...(e.repos || []).map((r) => h("a", { class: "btn", style: "margin:8px 6px 0 0", href: `#/repos/${r}` }, "Open " + r)),
         h("button", { type: "button", style: "margin:8px 6px 0 0", onclick: () => linkRepo(e) }, "Link a repository"),
         h("details", { class: "sponsoredit" }, h("summary", { class: "small" }, "Invite or remove customer sponsors"), sponsors.el,
-          h("button", { type: "button", onclick: saveSponsors }, "Save sponsors"))])),
+          h("button", { type: "button", onclick: saveSponsors }, "Save sponsors")),
+        handoverEdit(e)])),
   clientDecks(e, decks));
+}
+
+// Hand-over details: what the hand-over deck tells the customer.
+function handoverEdit(e) {
+  const ho = e.handover || {};
+  const care = h("input", { value: ho.hypercare || "", placeholder: "e.g. 4 weeks after go-live, weekdays 8:00-18:00, support@…", class: "grow", maxlength: "500" });
+  const owners = h("textarea", { rows: 3, placeholder: "One per line, e.g. Lease engine: Finance systems (Pat Lee)" }, (ho.owners || []).join("\n"));
+  const save = async () => {
+    try { await api(`/api/engagements/${e.id}`, { method: "PUT", body: { ...strip(e), handover: { hypercare: care.value.trim(), owners: owners.value.split("\n").map((x) => x.trim()).filter(Boolean) } } });
+      toast("Hand-over details saved"); route(); } catch (err) { toast(err.message); }
+  };
+  return h("details", { class: "sponsoredit" }, h("summary", { class: "small" }, ho.hypercare ? "Hand-over details" : "Add hand-over details (hypercare, system owners)"),
+    h("label", { class: "small" }, "Hypercare ", care), h("label", { class: "small" }, "System owners on the customer's side", owners),
+    h("button", { type: "button", onclick: save }, "Save hand-over details"));
 }
 
 async function setStage(e, stage) {
@@ -437,7 +452,46 @@ async function tabDocuments(body, e) {
       : [h("div", { class: "mute small" }, "No match.")]));
   } }, search, h("button", {}, "Search"), results),
   h("div", { class: "card" }, docs.length ? h("table", {}, h("tr", {}, ...["Document", "Category", "Size", "Uploaded", "Digest"].map((x) => h("th", {}, x))), ...rows)
-    : h("div", { class: "empty" }, "No documents yet. Upload the SOW, business requirements and discovery notes.")), viewer);
+    : h("div", { class: "empty" }, "No documents yet. Upload the SOW, business requirements and discovery notes.")), contractTerms(e), viewer);
+}
+
+// Key terms of each contract, read clause by clause: hover a value to see
+// the clause it came from. Flags are what a person should check.
+function contractTerms(e) {
+  const box = h("div", {});
+  api(`/api/engagements/${e.id}/abstracts`).then((abs) => {
+    if (!abs || !abs.length) return;
+    const fields = ["tenant", "premises", "area", "expiry", "base_rent", "escalation", "cam_share", "cam_cap", "notice_deadline", "holdover"];
+    const labels = { tenant: "Tenant", premises: "Space", area: "Area", expiry: "Expiry", base_rent: "Base rent", escalation: "Escalation", cam_share: "CAM share",
+      cam_cap: "CAM cap", notice_deadline: "Notice by", holdover: "Holdover" };
+    const cell = (a, f) => { const t = a.terms.find((x) => x.field === f); return h("td", { class: "small", title: t ? "Clause: " + t.clause : "not stated" }, t ? t.value : h("span", { class: "mute" }, "—")); };
+    box.append(h("div", { class: "card" }, h("b", {}, "Contract terms"),
+      h("p", { class: "small mute", style: "margin:4px 0 8px" }, "Read from each contract on this server. Hover a value to see its clause. The assistant answers contract questions from these terms."),
+      h("div", { style: "overflow-x:auto" }, h("table", {}, h("tr", {}, h("th", {}, "Contract"), ...fields.map((f) => h("th", {}, labels[f]))),
+        ...abs.map((a) => h("tr", {}, h("td", { class: "small" }, a.document), ...fields.map((f) => cell(a, f)))))),
+      ...abs.flatMap((a) => (a.flags || []).map((f) => h("div", { class: "small", style: "margin-top:6px" }, h("span", { class: "chip queued" }, "check"), " ", a.document, ": ", f)))));
+  }).catch(() => {});
+  return box;
+}
+
+// What delivered a requirement: releases (with where they are now), tests,
+// documents. A requirement linked to a release becomes delivered when that
+// release is live in its last environment.
+function deliveryLine(e, r) {
+  const links = r.delivery || [];
+  const label = (l) => l.kind === "release" ? h("a", { href: "#/releases/" + l.ref }, l.ref) : l.kind === "url" ? h("a", { href: l.ref, target: "_blank", rel: "noopener" }, l.ref) : h("span", {}, l.ref);
+  const add = async () => {
+    const ref = prompt("Link the proof: a release id (rel-000013), a test name, a document name or a https:// link");
+    if (!ref || !ref.trim()) return;
+    const v = ref.trim(), kind = /^rel-\d+$/.test(v) ? "release" : /^https?:\/\//.test(v) ? "url" : /\.(md|pdf|docx|txt)$/i.test(v) ? "document" : /^[\w.-]+\/[\w.-]+$/.test(v) ? "repo" : "test";
+    try { await api(`/api/engagements/${e.id}/requirements/${r.id}`, { method: "PUT", body: { ...r, delivery: [...links.map(({ kind, ref, note }) => ({ kind, ref, note })), { kind, ref: v }] } }); route(); }
+    catch (err) { toast(err.message); }
+  };
+  if (!links.length && (features.customer || r.status === "signed-off")) return null;
+  return h("div", { class: "small", style: "margin-top:6px" }, h("span", { class: "mute" }, "Delivered by: "),
+    links.length ? links.map((l, i) => h("span", {}, i ? " · " : "", h("span", { class: "mute" }, l.kind + " "), label(l),
+      l.status ? h("span", { class: "chip " + (l.live ? "succeeded" : "queued"), style: "margin-left:4px" }, l.status) : null)) : h("span", { class: "mute" }, "nothing linked yet"),
+    !features.customer && r.status !== "signed-off" ? h("button", { type: "button", class: "link", style: "margin-left:8px", onclick: add }, "+ link proof") : null);
 }
 
 async function tabRequirements(body, e) {
@@ -458,7 +512,8 @@ async function tabRequirements(body, e) {
       try { await api(`/api/engagements/${e.id}/requirements/${r.id}`, { method: "PUT", body: { ...r, status: st.value } }); route(); } catch (err) { toast(err.message); }
     } }, ...[...REQ_STATUS, ...(r.status === "signed-off" ? ["signed-off"] : [])].map((s) => h("option", { value: s, selected: s === r.status }, s)));
     return h("tr", {}, cust ? null : h("td", { class: "mono small mute" }, r.id), h("td", {}, h("b", {}, r.title), r.detail ? h("div", { class: "small" }, r.detail) : null,
-      (r.acceptance || []).length ? h("ul", { class: "acc" }, ...r.acceptance.map((a) => h("li", {}, a))) : null),
+      (r.acceptance || []).length ? h("ul", { class: "acc" }, ...r.acceptance.map((a) => h("li", {}, a))) : null,
+      deliveryLine(e, r)),
     h("td", {}, h("span", { class: "chip pri-" + r.priority }, r.priority)), h("td", {}, st),
     h("td", {}, r.signOff ? h("div", { class: "small" }, r.signOff.decision === "approve" ? h("span", { class: "lock" }, "✓") : h("span", { class: "lock no" }, "✗"),
         ` ${r.signOff.decision === "approve" ? "Signed off" : "Sent back"} by ${personName(r.signOff.by)}`, r.signOff.comment ? h("div", {}, "“" + r.signOff.comment + "”") : null, h("div", { class: "mute" }, when(r.signOff.at)))

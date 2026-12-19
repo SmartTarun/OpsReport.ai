@@ -114,3 +114,23 @@ func cut(s, from, to string) string {
 	i, j := strings.Index(s, from), strings.Index(s, to)
 	return s[:i] + s[j:]
 }
+
+func TestRequires(t *testing.T) {
+	f, err := Parse([]byte(appFile + "requires:\n  - repo: maya/leasing-infra\n    why: the reports bucket\n"))
+	if err != nil || len(f.Requires) != 1 || f.Requires[0].Repo != "maya/leasing-infra" {
+		t.Fatalf("%+v %v", f.Requires, err)
+	}
+	if _, err := Parse([]byte(appFile + "requires:\n  - repo: not a repo\n")); err == nil || !strings.Contains(err.Error(), "owner/name") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPackageResults(t *testing.T) {
+	f, err := Parse([]byte(strings.Replace(appFile, "  paths: [dist]\n", "  paths: [dist]\n  results: dist/summary.json\n", 1)))
+	if err != nil || f.Package.Results != "dist/summary.json" {
+		t.Fatalf("%+v %v", f.Package, err)
+	}
+	if _, err := Parse([]byte(strings.Replace(appFile, "  paths: [dist]\n", "  paths: [dist]\n  results: ../secrets.json\n", 1))); err == nil {
+		t.Fatal("a results file outside the package was accepted")
+	}
+}

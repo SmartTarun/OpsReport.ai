@@ -21,27 +21,30 @@ type Field struct {
 
 // Requirements is what the agent pulled out of a BRD, SOW or similar.
 type Requirements struct {
-	Document      string   `json:"document,omitempty"`
-	Application   *Field   `json:"application,omitempty"`
-	Workload      *Field   `json:"workload,omitempty"`     // web | api | batch | data | ml
-	Users         *Field   `json:"users,omitempty"`        // concurrent or monthly users, as written
-	PeakRPS       *Field   `json:"peakRps,omitempty"`      // requests per second at peak
-	Availability  *Field   `json:"availability,omitempty"` // percent, e.g. 99.9
-	RTO           *Field   `json:"rto,omitempty"`
-	RPO           *Field   `json:"rpo,omitempty"`
-	Regions       []Field  `json:"regions,omitempty"`
-	Compliance    []Field  `json:"compliance,omitempty"`
-	Clouds        []Field  `json:"preferredClouds,omitempty"`
-	Budget        *Field   `json:"budgetMonthly,omitempty"` // in the document's currency
-	Database      *Field   `json:"database,omitempty"`
-	StorageGB     *Field   `json:"storageGb,omitempty"`
-	Peak          *Field   `json:"peakEvent,omitempty"` // e.g. Black Friday
-	Containers    *Field   `json:"containers,omitempty"`
-	GoLive        *Field   `json:"goLive,omitempty"`
-	Stack         []Field  `json:"stack,omitempty"` // .NET, Java, Node, Python...
-	Functional    []string `json:"functional,omitempty"`
-	NonFunctional []string `json:"nonFunctional,omitempty"`
-	Missing       []string `json:"missing,omitempty"` // things a hosting decision needs that the document does not say
+	Document     string  `json:"document,omitempty"`
+	Application  *Field  `json:"application,omitempty"`
+	Workload     *Field  `json:"workload,omitempty"`     // web | api | batch | data | ml
+	Users        *Field  `json:"users,omitempty"`        // concurrent or monthly users, as written
+	PeakRPS      *Field  `json:"peakRps,omitempty"`      // requests per second at peak
+	Availability *Field  `json:"availability,omitempty"` // percent, e.g. 99.9
+	RTO          *Field  `json:"rto,omitempty"`
+	RPO          *Field  `json:"rpo,omitempty"`
+	Regions      []Field `json:"regions,omitempty"`
+	Compliance   []Field `json:"compliance,omitempty"`
+	Clouds       []Field `json:"preferredClouds,omitempty"`
+	Budget       *Field  `json:"budgetMonthly,omitempty"` // in the document's currency
+	Database     *Field  `json:"database,omitempty"`
+	Databases    []Field `json:"databases,omitempty"` // every database the document allows ("PostgreSQL or DynamoDB")
+	// MonthlyRequests is a stated monthly volume: views, requests, orders.
+	MonthlyRequests *Field   `json:"monthlyRequests,omitempty"`
+	StorageGB       *Field   `json:"storageGb,omitempty"`
+	Peak            *Field   `json:"peakEvent,omitempty"` // e.g. Black Friday
+	Containers      *Field   `json:"containers,omitempty"`
+	GoLive          *Field   `json:"goLive,omitempty"`
+	Stack           []Field  `json:"stack,omitempty"` // .NET, Java, Node, Python...
+	Functional      []string `json:"functional,omitempty"`
+	NonFunctional   []string `json:"nonFunctional,omitempty"`
+	Missing         []string `json:"missing,omitempty"` // things a hosting decision needs that the document does not say
 }
 
 // sentences splits text into sentences and list items.
@@ -71,9 +74,10 @@ func sentences(text string) []string {
 
 var (
 	reNumber  = `(\d[\d,]*(?:\.\d+)?)\s*(k|K|m|M|million|thousand)?`
-	reUsers   = regexp.MustCompile(`(?i)` + reNumber + `\s*\+?\s*(concurrent|simultaneous|active|daily|monthly|registered)?\s*(users|customers|shoppers|visitors|sessions)`)
+	reUsers   = regexp.MustCompile(`(?i)` + reNumber + `\s*\+?\s*(concurrent|simultaneous|active|daily|monthly|registered|internal|named)?\s*(users|customers|shoppers|visitors|sessions)`)
 	reRPS     = regexp.MustCompile(`(?i)` + reNumber + `\s*(requests|req|transactions|orders|tps|rps)\s*(per|/|a)\s*(second|sec|s|minute|min|hour|hr)`)
 	reRPS2    = regexp.MustCompile(`(?i)` + reNumber + `\s*(rps|tps)\b`)
+	reMonthly = regexp.MustCompile(`(?i)` + reNumber + `\s*(?:report |page |dashboard )?(views|visits|requests|api calls|calls|transactions|orders|reports|page loads)\s*(?:a|per|/|each)\s*month`)
 	reAvail   = regexp.MustCompile(`(?i)(99(?:\.\d+)?)\s*%`)
 	reRTO     = regexp.MustCompile(`(?i)\bRTO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
 	reRPO     = regexp.MustCompile(`(?i)\bRPO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
@@ -235,6 +239,18 @@ func ExtractRequirements(name, text string) Requirements {
 					gb *= 1024 * 1024
 				}
 				req.StorageGB = field(trim(gb), s)
+			}
+		}
+		if req.MonthlyRequests == nil {
+			if m := reMonthly.FindStringSubmatch(s); m != nil {
+				if n := expandNum(m[1], m[2]); n > 0 {
+					req.MonthlyRequests = field(fmt.Sprintf("%.0f %s", n, strings.ToLower(m[3])), s)
+				}
+			}
+		}
+		for _, db := range []struct{ re, name string }{{`postgres(ql)?`, "PostgreSQL"}, {`mysql|mariadb`, "MySQL"}, {`sql server|mssql`, "SQL Server"}, {`mongo(db)?|document database`, "MongoDB"}, {`dynamodb|nosql|key[- ]value|cosmos ?db|firestore`, "NoSQL key-value"}, {`oracle`, "Oracle"}} {
+			if regexp.MustCompile(`(?i)\b(` + db.re + `)\b`).MatchString(s) {
+				req.Databases = addUnique(req.Databases, *field(db.name, s))
 			}
 		}
 		if req.Database == nil {

@@ -65,6 +65,55 @@ type PackageSummary struct {
 	Bytes  int64         `json:"bytes"`
 	Reused bool          `json:"reused,omitempty"` // promoted: the package built and tested upstream
 	Steps  []BuildResult `json:"steps,omitempty"`
+	// Results are the business figures from the package's results file.
+	Results []ResultItem `json:"results,omitempty"`
+}
+
+// ResultItem is one business figure a release produced.
+type ResultItem struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// readResults reads a flat JSON object of figures, in the file's order.
+// Anything that is not a short scalar is skipped; at most 30 figures.
+func readResults(path string) []ResultItem {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 64<<10 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	var out []ResultItem
+	for dec.More() && len(out) < 30 {
+		kt, err := dec.Token()
+		if err != nil {
+			return out
+		}
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return out
+		}
+		k, _ := kt.(string)
+		var s string
+		switch x := v.(type) {
+		case json.Number:
+			s = x.String()
+		case string:
+			s = x
+		case bool:
+			s = fmt.Sprint(x)
+		default:
+			continue
+		}
+		if k != "" && len(k) <= 80 && len(s) <= 200 {
+			out = append(out, ResultItem{Key: k, Value: s})
+		}
+	}
+	return out
 }
 
 // BuildResult is one build or test step.
@@ -254,6 +303,9 @@ func (e *Engine) buildOrReuse(ctx context.Context, r Run, src string, f pipeline
 			}
 			pkg := summarize(want, files)
 			pkg.Reused = true
+			if f.Package.Results != "" {
+				pkg.Results = readResults(filepath.Join(dir, filepath.FromSlash(f.Package.Results)))
+			}
 			_, _ = e.store.Update(r.ID, func(x *Run) { p := pkg; x.Package = &p })
 			e.step(r.ID, "package.reused", "ok", short(want)+" (built and tested upstream, not rebuilt)")
 			return pkg, files, dir, nil
@@ -292,6 +344,12 @@ func (e *Engine) buildOrReuse(ctx context.Context, r Run, src string, f pipeline
 	}
 	pkg := summarize(digest, files)
 	pkg.Steps = results
+	if f.Package.Results != "" {
+		pkg.Results = readResults(filepath.Join(dir, filepath.FromSlash(f.Package.Results)))
+		if len(pkg.Results) == 0 {
+			e.step(r.ID, "package.results", "warn", f.Package.Results+" is missing or not a flat JSON object")
+		}
+	}
 	_, _ = e.store.Update(r.ID, func(x *Run) { p := pkg; x.Package = &p })
 	e.step(r.ID, "package.sealed", "ok", fmt.Sprintf("%s (%d files, %d bytes)", short(digest), pkg.Files, pkg.Bytes))
 	return pkg, files, dir, nil

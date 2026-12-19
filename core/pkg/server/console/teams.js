@@ -29,6 +29,7 @@ async function viewTeams(teamID) {
     const who = h("input", { placeholder: "login, email or group:<name>", list: "rbac-people", required: true, maxlength: "200", style: "min-width:280px" });
     const roles = d.roles.filter((r) => (team ? r.role !== "admin" : d.me.orgAdmin));
     const role = h("select", {}, ...roles.map((r) => h("option", { value: r.role, selected: r.role === "fde" }, r.label)));
+    const name = h("input", { placeholder: "Their name (optional), e.g. Jordan Hale", maxlength: "100", style: "min-width:220px" });
     const eng = h("select", {}, h("option", { value: "" }, team ? "All of this team's engagements" : "Every engagement"),
       ...d.engagements.filter((e) => !team || e.team === team).map((e) => h("option", { value: e.id }, e.name)));
     const env = h("select", {}, h("option", { value: "" }, "Every environment"), ...d.environments.map((e) => h("option", { value: e }, e)));
@@ -38,10 +39,11 @@ async function viewTeams(teamID) {
     role.addEventListener("change", sync); sync();
     const submit = (ev) => { ev.preventDefault();
       act(() => api("/api/rbac/bindings", { method: "POST", body: { subject: who.value.trim(), role: role.value,
-        team: team || (teamSel && teamSel.value) || "", engagement: eng.value, environment: env.value } }), "Role given"); };
+        team: team || (teamSel && teamSel.value) || "", engagement: eng.value, environment: env.value,
+        ...(name.value.trim() && !who.value.trim().startsWith("group:") ? { name: name.value.trim() } : {}) } }), "Role given: they can sign in now"); };
     return h("form", { class: "card", onsubmit: submit }, h("b", {}, "Give someone a role"),
-      h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, who, role, teamSel, eng, env, h("button", { class: "primary" }, "Give role")), help,
-      h("div", { class: "small mute" }, "Groups come from your sign-in provider (Entra ID, Okta, Google, Keycloak). Everyone in the group gets the role when they sign in."));
+      h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, who, name, role, teamSel, eng, env, h("button", { class: "primary" }, "Give role")), help,
+      h("div", { class: "small mute" }, "A person given a role can sign in straight away, customers too: no server change or restart. Groups come from your sign-in provider (Entra ID, Okta, Google, Keycloak); everyone in the group gets the role when they sign in."));
   };
   const bindingTable = (rows) => rows.length ? h("div", { class: "card tablewrap" }, h("table", {},
     h("tr", {}, ...["Who", "Role", "Where", "Given by", ""].map((x) => h("th", {}, x))),

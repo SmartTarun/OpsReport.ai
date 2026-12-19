@@ -83,6 +83,20 @@
         "$ref": "#/$defs/environment"
       }
     },
+    "requires": {
+      "type": "array",
+      "maxItems": 5,
+      "description": "Repositories that must already have a verified release in the same environment, e.g. an application's infrastructure. The release waits, without building or locking anything, until they do.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo"],
+        "properties": {
+          "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", "description": "owner/name"},
+          "why": {"type": "string", "description": "Shown while the release waits."}
+        }
+      }
+    },
     "build": {
       "type": "array",
       "minItems": 1,
@@ -98,6 +112,10 @@
         "paths"
       ],
       "properties": {
+        "results": {
+          "type": "string",
+          "description": "A JSON file inside the package with the business figures the release produced (a flat object). Shown on the run and in client decks."
+        },
         "paths": {
           "type": "array",
           "minItems": 1,

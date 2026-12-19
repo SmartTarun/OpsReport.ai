@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/bundle"
@@ -82,8 +83,14 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 	e.step(r.ID, "checkout", "ok", shortSHA(r.Commit))
 	// The pipeline kind decides the flow: application or infrastructure.
 	if file := pipelinefile.Find(src); file != "" {
-		if f, err := pipelinefile.Load(file); err == nil && f.IsApp() {
-			return e.releaseApp(ctx, r, work, src, file, f)
+		if f, err := pipelinefile.Load(file); err == nil {
+			if why, ok := e.requiresMet(r, f); !ok {
+				e.step(r.ID, "requires", "blocked", why)
+				return StatusBlocked, why
+			}
+			if f.IsApp() {
+				return e.releaseApp(ctx, r, work, src, file, f)
+			}
 		}
 	}
 	_, _ = e.store.Update(r.ID, func(x *Run) { x.Kind = pipelinefile.KindInfra })
@@ -325,4 +332,33 @@ func (e *Engine) watch(h monitor.HealthSpec) {
 	if e.c.Monitor != nil {
 		e.c.Monitor.SetProbes(h.Build(e.probeEnv()))
 	}
+}
+
+// requiresMet checks that every repository the pipeline file requires has a
+// verified release in this run's environment. Nothing is built or locked
+// before it passes.
+func (e *Engine) requiresMet(r Run, f pipelinefile.File) (string, bool) {
+	where := r.Environment
+	var met []string
+	for _, rq := range f.Requires {
+		k, ok := e.store.KnownGood(rq.Repo, r.Environment)
+		if !ok {
+			k, ok = e.store.KnownGood("hosted:"+rq.Repo, r.Environment)
+		}
+		if !ok {
+			msg := "waiting for " + rq.Repo + " to be released"
+			if where != "" {
+				msg += " in " + where
+			}
+			if rq.Why != "" {
+				msg += " (" + rq.Why + ")"
+			}
+			return msg + ": release it first, then retry this release", false
+		}
+		met = append(met, rq.Repo+" at "+shortSHA(k.Commit))
+	}
+	if len(met) > 0 {
+		e.step(r.ID, "requires", "ok", strings.Join(met, ", "))
+	}
+	return "", true
 }

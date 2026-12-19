@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cloudagent"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/rbac"
 )
 
@@ -169,11 +171,33 @@ func (o Options) registerCloudAgent(mux *http.ServeMux) {
 			cloudagent.ScanInput
 			Gate *cloudagent.Thresholds `json:"gate,omitempty"`
 			SLA  cloudagent.VulnSLA     `json:"sla,omitempty"`
+			// Release scans the plan the pipeline made for this release in
+			// Environment.Name: no one runs Terraform by hand.
+			Release string `json:"release,omitempty"`
 		}
 		if !decodeBig(w, r, &in) {
 			return
 		}
 		in.Scope = eid
+		if in.Release != "" {
+			plans, env, err := o.releasePlans(in.Release, in.Environment.Name)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+				return
+			}
+			if in.Plans == nil {
+				in.Plans = map[string]json.RawMessage{}
+			}
+			for k, v := range plans {
+				in.Plans[k] = v
+			}
+			if in.Environment.Name == "" {
+				in.Environment.Name = env
+			}
+			if in.Environment.Name == "prod" || in.Environment.Name == "production" {
+				in.Environment.Production = true
+			}
+		}
 		rep, err := a.Scan(r.Context(), in.ScanInput, login(r))
 		if err != nil {
 			fail(w, err)
@@ -332,4 +356,43 @@ func (o Options) indexEngagementDocs(ctx context.Context, a *cloudagent.Agent, e
 			_, _ = a.Index.Add(ctx, eid, d.Name, text)
 		}
 	}
+}
+
+// releasePlans finds the Terraform plans the pipeline made for a release in
+// an environment (the last environment it ran in when env is empty).
+func (o Options) releasePlans(releaseID, env string) (map[string]json.RawMessage, string, error) {
+	if o.Lifecycle == nil || o.Engine == nil {
+		return nil, "", errors.New("release scans need lifecycles and the pipeline engine")
+	}
+	rel, ok := o.Lifecycle.Release(releaseID)
+	if !ok {
+		return nil, "", fmt.Errorf("no such release %s", releaseID)
+	}
+	deps := o.Lifecycle.Deployments(func(d lifecycle.Deployment) bool { return d.ReleaseID == rel.ID && d.RunID != "" })
+	var pick *lifecycle.Deployment
+	for i := range deps {
+		d := &deps[i]
+		if env != "" && d.Environment != env {
+			continue
+		}
+		if pick == nil || d.ID > pick.ID {
+			pick = d
+		}
+	}
+	if pick == nil {
+		where := "any environment"
+		if env != "" {
+			where = env
+		}
+		return nil, "", fmt.Errorf("release %s has not run in %s yet", releaseID, where)
+	}
+	raw, err := o.Engine.Plans(pick.RunID)
+	if err != nil {
+		return nil, "", err
+	}
+	out := map[string]json.RawMessage{}
+	for k, v := range raw {
+		out[k] = v
+	}
+	return out, pick.Environment, nil
 }

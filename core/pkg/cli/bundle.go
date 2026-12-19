@@ -71,6 +71,9 @@ Cloud and QE agents (offline, on files):
   %[1]s cloud-agent advise --brd <brd.pdf|docx|md> [--json]
   %[1]s qe review --junit <run.xml> [--junit ...] [--coverage lcov.info] [--baseline 80] [--defects defects.json] [--json]
 
+Deploy helpers (inside a pipeline; credentials come from the environment):
+  %[1]s s3 upload <dir> s3://<bucket>/<prefix>    signed upload of every file in dir
+
 Server (sign in once with a personal access token from the console):
   %[1]s login --server <url> [--token <token>]    (or set OPSRELEASE_TOKEN)
   %[1]s logout | whoami
@@ -123,6 +126,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cloudAdvise(ctx, args[2:], stdout, stderr)
 	case args[0] == "qe" && len(args) > 1 && args[1] == "review":
 		return qeReview(ctx, args[2:], stdout, stderr)
+	case args[0] == "s3" && len(args) > 1 && args[1] == "upload":
+		return s3Upload(ctx, args[2:], stdout, stderr)
 	case args[0] == "preflight":
 		return runPreflight(ctx, args[1:], stdout, stderr)
 	case args[0] == "version" || args[0] == "--version":

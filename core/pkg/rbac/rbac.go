@@ -159,6 +159,9 @@ type state struct {
 	Teams    []Team    `json:"teams"`
 	Bindings []Binding `json:"bindings"`
 	Seq      int       `json:"seq"`
+	// Names are people's display names by login, set on the Admin page when
+	// someone is given a role, so a new customer contact needs no restart.
+	Names map[string]string `json:"names,omitempty"`
 }
 
 // Store keeps teams and bindings in dir/rbac.json.
@@ -393,6 +396,44 @@ func (s *Store) Bindings() []Binding {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.d.Bindings)
+}
+
+// SetName records a person's display name ("" removes it).
+func (s *Store) SetName(login, name, actor string) error {
+	login, name = strings.TrimSpace(login), strings.TrimSpace(name)
+	if login == "" || strings.HasPrefix(login, GroupPrefix) || len(name) > 100 || strings.ContainsAny(name, "\n\r\t;=") {
+		return fmt.Errorf("%w: a name is up to 100 characters, for a login", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.d.Names == nil {
+		s.d.Names = map[string]string{}
+	}
+	old := s.d.Names[login]
+	if old == name {
+		return nil
+	}
+	if name == "" {
+		delete(s.d.Names, login)
+	} else {
+		s.d.Names[login] = name
+	}
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	s.record("rbac.person.named", actor, map[string]string{"subject": login, "name": name})
+	return nil
+}
+
+// Names returns the display names set on the Admin page.
+func (s *Store) Names() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.d.Names))
+	for k, v := range s.d.Names {
+		out[k] = v
+	}
+	return out
 }
 
 // Add saves a binding. The caller checks that actor may make it (MayGrant).
