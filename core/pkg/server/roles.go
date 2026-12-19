@@ -34,6 +34,34 @@ type Roles struct {
 	RBAC *rbac.Store
 }
 
+// Name is a person's display name: set on the Admin page, else from the
+// server's settings, else the login itself.
+func (r Roles) Name(login string) string {
+	if r.RBAC != nil {
+		if n := r.RBAC.Names()[login]; n != "" {
+			return n
+		}
+	}
+	if n := r.Names[login]; n != "" {
+		return n
+	}
+	return login
+}
+
+// AllNames merges the server's names with those set on the Admin page.
+func (r Roles) AllNames() map[string]string {
+	out := map[string]string{}
+	for k, v := range r.Names {
+		out[k] = v
+	}
+	if r.RBAC != nil {
+		for k, v := range r.RBAC.Names() {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // ParseNames reads "maya=Maya Patel;qa-lead=Marcus Lee".
 func ParseNames(s string) map[string]string {
 	out := map[string]string{}

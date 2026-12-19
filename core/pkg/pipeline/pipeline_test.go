@@ -151,3 +151,18 @@ func TestEnv_PassesCredentialsAndEndpointNotInArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestKeptPlansCanBeScannedLater(t *testing.T) {
+	e := newEngine(t, Config{})
+	e.keepPlan("run-000007", "maya/leasing-infra/infra", []byte(`{"format_version":"1.2"}`))
+	got, err := e.Plans("run-000007")
+	if err != nil || string(got["maya/leasing-infra/infra"]) != `{"format_version":"1.2"}` {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := e.Plans("run-000008"); err == nil || !strings.Contains(err.Error(), "kept no Terraform plan") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := e.Plans("../../etc"); err == nil {
+		t.Fatal("a path outside the plans folder was read")
+	}
+}

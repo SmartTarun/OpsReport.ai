@@ -53,9 +53,9 @@ type Authenticator struct {
 	// OIDC, when set, is single sign-on with the customer's identity
 	// provider. GitHub sign-in stays available when OAuth is configured.
 	OIDC *OIDC
-	// Known, when set, also lets in a login the server knows (for example one
-	// with a role assigned on the Admin page) without listing it in
-	// AllowedLogins; used for command-line tokens of single sign-on users.
+	// Known, when set, also lets in a login the server knows (one with a
+	// role assigned on the Admin page) without listing it in AllowedLogins,
+	// whatever way it signs in.
 	Known func(login string) bool
 }
 
@@ -73,7 +73,12 @@ func (a *Authenticator) allowedID(id Identity) bool {
 	if a.allowed(id.Login) {
 		return true
 	}
-	return id.Via == "oidc" && a.OIDC != nil && (a.OIDC.permits(id.Groups) || (a.Known != nil && a.Known(id.Login)))
+	// A login an admin gave a role on the Admin page is let in: that is how
+	// a new person joins without a server setting or a restart.
+	if a.Known != nil && a.Known(id.Login) {
+		return true
+	}
+	return id.Via == "oidc" && a.OIDC != nil && a.OIDC.permits(id.Groups)
 }
 
 func (a *Authenticator) allowed(login string) bool {

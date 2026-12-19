@@ -1,5 +1,7 @@
 # Ops-release.ai server image: the Go server and the opsrelease command line,
-# plus pinned, checksum-verified terraform, opa and git. Build from the
+# plus pinned, checksum-verified terraform, opa and git, and python3, node and
+# jq for application pipelines' build steps (deploy steps upload to S3 with
+# `opsrelease s3 upload`, which signs its requests). Build from the
 # repository root:
 #   docker build -t opsrelease .
 # Published as ghcr.io/smarttarun/opsrelease by .github/workflows/image.yml.
@@ -26,7 +28,7 @@ ARG TERRAFORM_SHA256_arm64=f85868798834558239f6148834884008f2722548f84034c9b0f62
 ARG OPA_VERSION=0.70.0
 ARG OPA_SHA256_amd64=00d114b94fdb1606a48cccdfc73c9ccdc62c38721150131ae578d5ff3df5c084
 ARG OPA_SHA256_arm64=48061407a2d7b0b59440fc3a257e7bb251e9ec62f6ce7b1e45c142263ae24413
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 jq nodejs \
  && rm -rf /var/lib/apt/lists/* \
  && tf_sha=$(eval echo \$TERRAFORM_SHA256_${TARGETARCH}) && opa_sha=$(eval echo \$OPA_SHA256_${TARGETARCH}) \
  && curl -fsSLo /tmp/tf.zip https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip \

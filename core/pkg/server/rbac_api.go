@@ -62,7 +62,7 @@ func (o Options) registerRBAC(mux *http.ServeMux) {
 		for _, l := range o.Auth.AllowedLogins {
 			people[l] = true
 		}
-		for l := range o.Roles.Names {
+		for l := range o.Roles.AllNames() {
 			people[l] = true
 		}
 		for _, b := range st.Bindings() {
@@ -156,10 +156,17 @@ func (o Options) registerRBAC(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, t)
 	})
 	api("POST /api/rbac/bindings", func(w http.ResponseWriter, r *http.Request) {
-		var in rbac.Binding
-		if !decode(w, r, &in) {
+		var body struct {
+			rbac.Binding
+			// Name is the person's display name ("Jordan Hale"): giving a
+			// role is how a new person, a customer contact too, gets in,
+			// with no server setting or restart.
+			Name string `json:"name,omitempty"`
+		}
+		if !decode(w, r, &body) {
 			return
 		}
+		in := body.Binding
 		in.ID, in.Source = "", ""
 		if !st.MayGrant(login(r), in) {
 			forbid(w, "you can assign roles only inside the teams you administer")
@@ -169,6 +176,12 @@ func (o Options) registerRBAC(mux *http.ServeMux) {
 		if err != nil {
 			writeJSON(w, rbacCode(err), errBody(err.Error()))
 			return
+		}
+		if body.Name != "" && !strings.HasPrefix(b.Subject, rbac.GroupPrefix) {
+			if err := st.SetName(b.Subject, body.Name, login(r)); err != nil {
+				writeJSON(w, rbacCode(err), errBody(err.Error()))
+				return
+			}
 		}
 		writeJSON(w, http.StatusCreated, b)
 	})
