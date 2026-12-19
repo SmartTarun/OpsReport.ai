@@ -140,17 +140,6 @@ async function viewReleases() {
       : h("div", { class: "empty" }, "No releases yet.")));
 }
 
-// ---------- Runs ----------
-async function viewRuns() {
-  const runs = (await api("/api/runs")) || [];
-  const rows = runs.slice(0, 200).map((r) => h("tr", {}, h("td", { class: "mono small" }, short(r.id, 12)), h("td", { class: "nw" }, repoName(r.repo)),
-    h("td", {}, r.environment || "–"), h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)),
-    h("td", { class: "small" }, r.reason || ""), h("td", { class: "small mute nw" }, when(r.createdAt))));
-  page("Runs", "Every pipeline run: what ran, on which commit, and how it ended.",
-    h("div", { class: "card" }, runs.length ? h("table", {}, h("tr", {}, ...["Run", "Repository", "Environment", "Commit", "Status", "Why", "Started"].map((t) => h("th", {}, t))), ...rows)
-      : h("div", { class: "empty" }, "No runs yet.")));
-}
-
 async function viewRelease(id) {
   const { release: r, deployments } = await api("/api/releases/" + id);
   const byEnv = Object.fromEntries(r.phases.map((p) => [p, deployments.filter((d) => d.environment === p)]));
@@ -240,7 +229,7 @@ async function viewAudit() {
 // Navigation follows a Forward Deployed Engineer's day.
 const routes = [
   ["home", "Home", () => viewHome()], ["dashboard", "Dashboard", () => viewDashboard()], ["engagements", "Engagements", () => viewEngagements("")],
-  ["environments", "Where things are", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases], ["runs", "Runs", () => viewRuns()],
+  ["environments", "Where things are", viewEnvironments], ["approvals", "Approvals", viewApprovals], ["releases", "Releases", viewReleases], ["runs", "Pipelines", () => viewPipelines()],
   ["repos", "Repositories", viewRepos], ["modules", "Modules", () => viewModules("")], ["explorer", "Data explorer", () => viewExplorer("")], ["audit", "Audit trail", viewAudit],
   ["databases", "Databases", () => viewDatabases([])], ["datadash", "Dashboards", () => viewDataDash("")],
 ];
@@ -296,6 +285,7 @@ async function route() {
     if (features.customer && sectionOf(top) && !CUSTOMER_PAGES.includes(top) && !(top === "releases" && parts[1]))
       return page("This page is for the delivery team", "Your account can see your engagements, what waits for your sign-off and the audit trail.", h("a", { class: "btn", href: "#/home" }, "Go to Home"));
     if (top === "releases" && parts[1]) await viewRelease(parts[1]);
+    else if (top === "runs" && parts[1]) await viewRun(parts[1]);
     else if (top === "engagements" && parts[1]) await viewEngagement(decodeURIComponent(parts[1]), parts[2]);
     else if (top === "engagements") await viewEngagements(query);
     else if (top === "repos" && parts[2]) await viewCode(parts[1], parts[2], query);

@@ -1,5 +1,5 @@
 // Package modules is the catalog of predefined Terraform modules: a
-// platform-owned Git repository (usually hosted by Oprelease) with one
+// platform-owned Git repository (usually hosted by Ops-release.ai) with one
 // directory per module and a tag per release, named "<module>/v<version>"
 // (e.g. "vpc/v1.2.0").
 //

@@ -1,5 +1,5 @@
 // Package awsapi is a minimal, dependency-free AWS API client: Signature V4
-// signing plus the handful of S3, SQS and DynamoDB calls Oprelease needs to
+// signing plus the handful of S3, SQS and DynamoDB calls Ops-release.ai needs to
 // bootstrap a Terraform backend and to probe the health of released
 // infrastructure. It talks to real AWS or to an emulator such as LocalStack
 // (set Endpoint). It is open core and uses only the standard library.

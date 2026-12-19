@@ -64,7 +64,7 @@ func StarterNote(files map[string]string) string {
 }
 
 func starterModule(app, ws string) string {
-	return fmt.Sprintf(`# Starter root module for the %q workspace of %s, added by the Oprelease
+	return fmt.Sprintf(`# Starter root module for the %q workspace of %s, added by the Ops-release.ai
 # assistant with the drafted .oprelease.yml. It plans no resources, so the
 # first release proves the pipeline, the policy gates and the signed bundle.
 # Replace it with the real infrastructure. A provider needs a committed
@@ -72,7 +72,7 @@ func starterModule(app, ws string) string {
 terraform {
   required_version = ">= 1.6.0"
   # Bucket, key, region, lock table and endpoints are passed by the
-  # Oprelease runner with -backend-config.
+  # Ops-release.ai runner with -backend-config.
   backend "s3" {}
 }
 
@@ -167,7 +167,7 @@ func starterPolicy(pkg, name string) string {
 	if !ok {
 		rules = "# Add deny rules here: each message fails the release and is sealed in\n# the signed attestation.\ndeny contains msg if {\n\tfalse\n\tmsg := \"\"\n}\n"
 	}
-	return fmt.Sprintf(`# Starter policy added by the Oprelease assistant with the drafted
+	return fmt.Sprintf(`# Starter policy added by the Ops-release.ai assistant with the drafted
 # .oprelease.yml. Every message in deny fails the release; the result is
 # sealed as a signed attestation in the bundle. Extend it for the customer.
 package %s

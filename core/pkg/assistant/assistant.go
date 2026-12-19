@@ -55,7 +55,7 @@ func (a *Assistant) Status(ctx context.Context) Status {
 	return Status{Mode: "model", Model: llm.ModelName(ctx, a.LLM), Detail: detail}
 }
 
-const systemPrompt = `You are the Oprelease engagement assistant for a Forward Deployed Engineer (FDE).
+const systemPrompt = `You are the Ops-release.ai engagement assistant for a Forward Deployed Engineer (FDE).
 You help deliver one customer engagement: you answer questions about the customer's documents, business requirements and the live delivery status.
 Rules:
 - Use plain business language a customer stakeholder understands (customer, engagement, business requirement, deliverable, go-live, sign-off, compliance evidence). Explain technical terms briefly.

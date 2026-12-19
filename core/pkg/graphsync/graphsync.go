@@ -1,4 +1,4 @@
-// Package graphsync projects Oprelease's systems of record (lifecycle
+// Package graphsync projects Ops-release.ai's systems of record (lifecycle
 // releases, deployments and signed approvals; pipeline runs and bundles;
 // hosted repositories, commits and pushes) into the release graph.
 //

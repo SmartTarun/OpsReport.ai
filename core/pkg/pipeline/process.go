@@ -13,6 +13,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lease"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/lifecycle"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/monitor"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipelinefile"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/policy"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/preflight"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/tfapply"
@@ -33,7 +34,7 @@ func (e *Engine) process(ctx context.Context, id string) {
 		}
 		e.step(id, "deployment.started", "info", r.Environment+" "+r.DeploymentID+" of "+r.ReleaseID)
 	}
-	e.setStatus(ctx, r, github.StatusPending, "Oprelease: planning and policy checks")
+	e.setStatus(ctx, r, github.StatusPending, "Ops-release.ai: planning and policy checks")
 	work := filepath.Join(e.c.DataDir, "work", id)
 
 	final, reason := e.release(ctx, r, work)
@@ -69,7 +70,24 @@ func (e *Engine) process(ctx context.Context, id string) {
 
 // release runs steps 1-5 and returns the terminal status.
 func (e *Engine) release(ctx context.Context, r Run, work string) (Status, string) {
-	p, err := e.prepare(ctx, r.ID, source{r.Repo, r.CloneURL, r.Source, r.Environment}, r.Commit, filepath.Join(work, "release"), "")
+	so := source{r.Repo, r.CloneURL, r.Source, r.Environment}
+	dir := filepath.Join(work, "release")
+	src := filepath.Join(dir, "src")
+	if err := os.RemoveAll(dir); err != nil {
+		return StatusFailed, err.Error()
+	}
+	if err := e.checkout(ctx, so, r.Commit, src); err != nil {
+		return StatusFailed, err.Error()
+	}
+	e.step(r.ID, "checkout", "ok", shortSHA(r.Commit))
+	// The pipeline kind decides the flow: application or infrastructure.
+	if file := pipelinefile.Find(src); file != "" {
+		if f, err := pipelinefile.Load(file); err == nil && f.IsApp() {
+			return e.releaseApp(ctx, r, work, src, file, f)
+		}
+	}
+	_, _ = e.store.Update(r.ID, func(x *Run) { x.Kind = pipelinefile.KindInfra })
+	p, err := e.prepareSrc(ctx, r.ID, so, r.Commit, dir, "")
 	if err != nil {
 		return StatusFailed, err.Error()
 	}
@@ -86,23 +104,10 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 	if p.Result.Denied {
 		return StatusBlocked, "policy denied: " + denials(p.Result.Results)
 	}
-	if r.DeploymentID != "" {
-		// Same release, same configuration: every environment after the
-		// first must prove the configuration verified upstream.
-		if want := e.c.Lifecycle.ExpectedConfig(r.ReleaseID); want != nil {
-			if lifecycle.ConfigDigest(want) != lifecycle.ConfigDigest(roots) {
-				e.step(r.ID, "release.config", "fail", "configuration differs from the release verified upstream")
-				return StatusBlocked, fmt.Sprintf("configuration of %s differs from release %s (config root hashes %v, release pinned %v)",
-					r.Environment, r.ReleaseID, roots, want)
-			}
-			e.step(r.ID, "release.config", "ok", "identical to the configuration verified upstream")
-		}
-		res, err := e.c.Lifecycle.CheckApprovals(r.DeploymentID)
-		if err != nil {
-			e.step(r.ID, "approvals", "fail", err.Error())
-			return StatusBlocked, "approvals: " + err.Error()
-		}
-		e.step(r.ID, "approvals", "ok", fmt.Sprintf("%d signed approval(s) verified: %v", len(res.Approvers), res.Approvers))
+	// Same release, same configuration: every environment after the first
+	// must prove the configuration verified upstream, and pass its approvals.
+	if st, why := e.checkDeployment(r, roots); st != "" {
+		return st, why
 	}
 
 	rep, err := e.preflight(ctx, r, p)
@@ -118,7 +123,7 @@ func (e *Engine) release(ctx context.Context, r Run, work string) (Status, strin
 	var applied []string
 	for _, w := range p.Spec.Workspaces {
 		sb, _ := p.binding(w.Name)
-		req := tfapply.Request{Workspace: w.Name, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest}
+		req := tfapply.Request{Workspace: w.Name, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest, Observe: e.lockObserver(r.ID)}
 		var hookPrepared *prepared
 		if haveKG {
 			req.Rollback = func(ctx context.Context, _ lease.Lease) error {
@@ -247,7 +252,7 @@ func (e *Engine) rollback(ctx context.Context, r Run, kg KnownGood, trigger stri
 			return fail(fmt.Errorf("workspace %s is not in the known-good release", ws))
 		}
 		sb, _ := kp.binding(ws)
-		res, aerr := e.exec.Apply(ctx, tfapply.Request{Workspace: ws, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest})
+		res, aerr := e.exec.Apply(ctx, tfapply.Request{Workspace: ws, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest, Observe: e.lockObserverIn(r.ID, "rollback")})
 		sum := ApplySummary{Workspace: ws, Status: string(res.Status), LeaseToken: res.LeaseToken, Recovered: res.Recovered}
 		if aerr != nil {
 			sum.Error = aerr.Error()

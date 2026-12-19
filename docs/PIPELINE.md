@@ -34,7 +34,7 @@ stage. Approvals are not in the file: they belong to the environment
 | `name` | Pipeline name; defaults to the repository name. |
 | `trigger.branches` | Branch globs that release (`*` within a segment, `**` across). Default: the default branch. |
 | `trigger.paths` | Only release when a changed file matches (hosted repositories). |
-| `variables` | Terraform variables for every environment, passed as `TF_VAR_*`. Maps and lists are JSON-encoded. `environment` and `aws_endpoint` are set by Oprelease and cannot be overridden. |
+| `variables` | Terraform variables for every environment, passed as `TF_VAR_*`. Maps and lists are JSON-encoded. `environment` and `aws_endpoint` are set by Ops-release.ai and cannot be overridden. |
 | `artifacts` | Container images released with the infrastructure, pinned by `@sha256:` digest. |
 | `modules` | Catalog modules by exact version. Each is vendored into every workspace as `.modules/<name>` (use `source = "./.modules/<name>"`), covered by the config root hash and sealed in the bundle. |
 | `workspaces` | Terraform root modules: `name`, `dir`, `dependsOn`, per-workspace `variables`. Applied in dependency order, each under its own lease and state lock. |
@@ -65,7 +65,7 @@ by cost.
 
 ## Module catalog
 
-The catalog is a repository hosted by Oprelease (default
+The catalog is a repository hosted by Ops-release.ai (default
 `platform/modules`, set with `OPRELEASE_MODULES_REPO`): one folder per
 module, one tag per release named `<module>/v<major.minor.patch>`. The
 Modules page lists each module's versions, inputs (from `variables.tf`),
