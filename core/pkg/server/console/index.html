@@ -126,6 +126,21 @@ button.icon{background:none;border:0;color:#ccc;padding:0 6px;font-size:14px}but
 .lineage a:hover .node{stroke:#141a26}
 .lgroup{margin-top:10px}.lchip{display:inline-flex;gap:6px;align-items:center;margin:4px 6px 0 0;padding:3px 10px 3px 3px;border:1px solid var(--line);border-radius:14px;text-decoration:none;color:var(--ink);font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lchip:hover{border-color:var(--brand)}
+.pstrip{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 14px}
+.pst{flex:1 1 120px;min-width:118px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;display:flex;flex-direction:column;gap:2px;position:relative}
+.pst b{font-size:13px}.pst .pn{font-size:11.5px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pst .pi{display:inline-flex;width:20px;height:20px;border-radius:50%;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:#eef0f4;color:var(--mute)}
+.pst.ok{border-color:#b7d9c2;background:#f3faf5}.pst.ok .pi{background:#2b7a3b;color:#fff}
+.pst.fail{border-color:#efb7b7;background:#fdf3f3}.pst.fail .pi{background:#c0392b;color:#fff}
+.pst.warn{border-color:#f0d49a;background:#fffaf0}.pst.warn .pi{background:#d68910;color:#fff}
+.pst.run{border-color:var(--brand);box-shadow:0 0 0 3px rgba(242,140,40,.18)}.pst.run .pi{background:var(--brand);color:#fff;animation:pulse 1.2s infinite}
+.pst.skip{opacity:.55}.pst.end{flex:0 1 150px}
+@keyframes pulse{50%{opacity:.45}}
+.lockline{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 12px;border-radius:8px;margin:8px 0;font-size:13.5px}
+.lockline.held{background:#fff6ec;border:1px solid #f5c38a}.lockline.expired{background:#fdf3f3;border:1px solid #efb7b7}.lockline.free{background:#f3faf5;border:1px solid #b7d9c2}
+.lockline .lk{font-size:16px}
+.locktable tr.lev td:nth-child(2){border-left:3px solid #b7d9c2;padding-left:8px}.locktable tr.lev.fail td:nth-child(2){border-left-color:#c0392b}
+.locktable tr.lev.warn td:nth-child(2){border-left-color:#d68910}.locktable tr.lev.free td:nth-child(2){border-left-color:#2b7a3b;font-weight:600}
 .emap{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,220px) minmax(0,1fr);gap:14px 64px;align-items:center;margin-top:14px}
 .emlines{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .emlines path{fill:none;stroke-width:2;opacity:.35;transition:opacity .15s}.emlines path.hot{stroke-width:2.5;opacity:.95}.emap.focus .emlines path.lane{opacity:.1}
@@ -222,6 +237,7 @@ main.codero .newfile, main.codero button.primary, main.codero form, main.codero 
 <script src="teams.js"></script>
 <script src="explorer.js"></script>
 <script src="pipelines.js"></script>
+<script src="runs.js"></script>
 <script src="fde.js"></script>
 <script src="dashboard.js"></script>
 <script src="chat.js"></script>
