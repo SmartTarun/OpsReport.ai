@@ -146,9 +146,8 @@ func anomalyFinding(s Series, p Point, med, z, change float64) Finding {
 	switch s.Kind {
 	case "cost":
 		f := newFinding("ANOM-COST-SPIKE", Anomaly, sev, r, "Spend jumped", detail, "Check what was created or scaled that day (the release history shows every change), and look for runaway autoscaling, data transfer or a forgotten test environment.")
-		f.MonthlySaving = round2(math.Max(p.V-med, 0) * 30)
-		if s.Unit != "" && s.Unit != "USD" {
-			f.MonthlySaving = 0
+		if extra := p.V - med; extra > 0 {
+			f.Detail += fmt.Sprintf(" That is about %s %s above a normal day.", trim(round2(extra)), s.Unit)
 		}
 		return f
 	case "security":

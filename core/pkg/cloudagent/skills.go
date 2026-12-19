@@ -108,6 +108,20 @@ func (a *Agent) Card() agents.Card {
 					in.Scope = c.Scope
 					return a.Scan(ctx, in, c.Actor)
 				}},
+			{Name: "cloud.vulns", Description: "Vulnerability report for a scan: open vulnerabilities by severity, SLA due dates and overdue items, and the upgrades that close the most.", Input: map[string]string{"report": "Report from cloud.scan", "sla": "days per severity (default 7/30/90/180)"}, Output: "VulnReport",
+				Run: func(ctx context.Context, c agents.Call) (any, error) {
+					var in struct {
+						Report Report  `json:"report"`
+						SLA    VulnSLA `json:"sla"`
+					}
+					if err := c.Decode(&in); err != nil {
+						return nil, err
+					}
+					if in.Report.Scope != "" && in.Report.Scope != c.Scope {
+						return nil, ErrScope
+					}
+					return a.VulnerabilityReport(ctx, in.Report, in.SLA)
+				}},
 			{Name: "cloud.extract", Description: "Extract hosting requirements (load, availability, regions, compliance, budget, stack) from a BRD or SOW: PDF, DOCX, Markdown or text.", Input: map[string]string{"name": "file name", "text": "plain text", "base64": "file bytes", "refine": "let the model fill gaps"}, Output: "Requirements",
 				Run: func(ctx context.Context, c agents.Call) (any, error) {
 					var d docInput

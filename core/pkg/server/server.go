@@ -87,6 +87,9 @@ type Options struct {
 	GitHubAPI string
 	Agent     *codeagent.Engine // coding agent in the repository editor (nil = off)
 	Proposals *codeagent.Store  // agent changes waiting for a signed sign-off
+	// CloudAgent is the cloud agent (security, cost, anomalies, hosting
+	// advice) and the registry of specialist agents (zero value = off).
+	CloudAgent CloudAgentOptions
 
 	Roles Roles // customer and admin accounts; everyone else is on the delivery team
 }
@@ -131,6 +134,7 @@ func Handler(o Options) http.Handler {
 	o.registerRBAC(mux)
 	o.registerPermissions(mux)
 	o.registerAgent(mux)
+	o.registerCloudAgent(mux)
 	mux.HandleFunc("GET /{$}", o.landing)
 	mux.HandleFunc("GET /runs", o.runsPage)
 	return securityHeaders(mux)

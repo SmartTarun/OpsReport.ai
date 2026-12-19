@@ -204,9 +204,14 @@ func size(req Requirements) Sizing {
 	} else {
 		sz.Assumptions = append(sz.Assumptions, "100 GB of data")
 	}
-	avg := sz.PeakRPS / 4
-	sz.EgressGB = math.Round(avg * 2592000 * 0.1 / 1024) // 100 KB average response
-	sz.Assumptions = append(sz.Assumptions, fmt.Sprintf("average load a quarter of peak, 100 KB per response: about %.0f GB of traffic out a month", sz.EgressGB))
+	// Peak figures in a BRD are usually for the busiest hour of the year.
+	avgShare, share := 0.25, "a quarter"
+	if req.Peak != nil {
+		avgShare, share = 0.1, "a tenth"
+	}
+	avg := sz.PeakRPS * avgShare
+	sz.EgressGB = math.Round(avg * 2592000 * 0.05 / 1024) // 50 KB average response
+	sz.Assumptions = append(sz.Assumptions, fmt.Sprintf("average load %s of peak, 50 KB per response: about %.0f GB of traffic out a month", share, sz.EgressGB))
 	return sz
 }
 
@@ -245,7 +250,7 @@ func (h HostingPrices) option(cloud string, req Requirements, sz Sizing) Option 
 	pat := pattern(req, sz)
 	o := Option{Cloud: cloud, Label: cat.Label, Region: region, Pattern: patternLabel[pat]}
 	add := func(c Component) { c.Monthly = round2(c.Monthly); o.Components = append(o.Components, c) }
-	reqsMonth := sz.PeakRPS / 4 * 2592000 / 1e6
+	reqsMonth := sz.PeakRPS / 10 * 2592000 / 1e6
 	switch pat {
 	case "kubernetes":
 		nodes := int(math.Ceil(float64(sz.AppReplicas) / 2))
@@ -403,18 +408,46 @@ func (a *Agent) Advise(ctx context.Context, req Requirements, prices *HostingPri
 	}
 	adv.Summary = adviceSummary(adv)
 	if a != nil {
-		if text, model := a.chat(ctx, adviceSystem, adviceFacts(adv)); text != "" {
+		if text, model := a.chat(ctx, adviceSystem, adviceFacts(adv)); text != "" && trustworthy(text, adv.Currency) {
 			adv.Summary, adv.Model = strings.TrimSpace(text), model
 		}
 	}
 	return adv
 }
 
-const adviceSystem = `You are a cloud architect writing for a customer. Using only the facts given, write a short recommendation (under 180 words, plain sentences, no tables): which cloud and pattern to use and why, the estimated monthly cost on demand and after savings, the two biggest ways to save, and what is still unknown. Never invent numbers; say that prices are estimates to confirm.`
+const adviceSystem = `You are a cloud architect writing for a customer. Using only the facts given, write a short recommendation (under 180 words, plain sentences, no markdown, no headings, no tables): which cloud and pattern to use and why, the estimated monthly cost on demand and after savings, the two biggest ways to save, and what is still unknown. Copy money amounts exactly as written in the facts, with their currency code. Never invent numbers; say that prices are estimates to confirm.`
 
 func adviceFacts(a Advice) string {
-	raw, _ := json.Marshal(map[string]any{"recommended": a.Recommended, "options": a.Options, "sizing": a.Sizing, "budget": a.Budget, "missing": a.Requirements.Missing, "priceSource": a.PriceSource})
+	type opt struct {
+		Cloud, Pattern, Region, OnDemand, AfterSavings string
+		Why, WatchOuts                                 []string
+		Savings                                        []string
+	}
+	var os []opt
+	for _, o := range a.Options {
+		x := opt{Cloud: o.Label, Pattern: o.Pattern, Region: o.Region, OnDemand: money(o.Monthly, a.Currency), AfterSavings: money(o.Optimized, a.Currency), Why: o.Why, WatchOuts: o.Watch}
+		for _, s := range o.Savings {
+			line := s.Title + ": " + s.Detail
+			if s.Monthly > 0 {
+				line += " (about " + money(s.Monthly, a.Currency) + " a month)"
+			}
+			x.Savings = append(x.Savings, line)
+		}
+		os = append(os, x)
+	}
+	raw, _ := json.Marshal(map[string]any{"currency": a.Currency, "recommendedFirst": os, "budget": a.Budget, "missing": a.Requirements.Missing, "assumptions": a.Sizing.Assumptions})
 	return string(raw)
+}
+
+// trustworthy rejects model text that names a currency the facts do not use
+// (a model that turns "1,228.88 USD" into "£1,228.88" misleads a customer).
+func trustworthy(text, currency string) bool {
+	for sym, code := range map[string]string{"£": "GBP", "€": "EUR", "₹": "INR", "$": "USD"} {
+		if code != currency && strings.Contains(text, sym) {
+			return false
+		}
+	}
+	return true
 }
 
 func adviceSummary(a Advice) string {
@@ -442,6 +475,9 @@ func adviceSummary(a Advice) string {
 				fmt.Fprintf(&b, " This is over the budget of %s a month.", money(v, a.Currency))
 			}
 		}
+	}
+	if a.Budget != "" && !strings.HasPrefix(a.Budget, a.Currency+" ") {
+		fmt.Fprintf(&b, " The budget is %s a month; these estimates are in %s.", a.Budget, a.Currency)
 	}
 	if len(a.Requirements.Missing) > 0 {
 		fmt.Fprintf(&b, " Still to confirm: %s.", strings.Join(a.Requirements.Missing, "; "))
