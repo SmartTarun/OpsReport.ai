@@ -491,7 +491,7 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 	rep := Report{Metrics: m}
 	g := in.Gate.norm()
 	if len(in.Runs) > 0 && m.PassRate < g.MinPassRate {
-		rep.Reasons = append(rep.Reasons, fmt.Sprintf("pass rate %.1f%% is below %.1f%% (%d failing tests)", m.PassRate, g.MinPassRate, len(m.FailedTests)))
+		rep.Reasons = append(rep.Reasons, fmt.Sprintf("pass rate %.1f%% is below %.1f%% (%s)", m.PassRate, g.MinPassRate, count(len(m.FailedTests), "failing test", "failing tests")))
 	}
 	if m.Coverage != nil && g.MinCoverage > 0 && *m.Coverage < g.MinCoverage {
 		rep.Reasons = append(rep.Reasons, fmt.Sprintf("coverage %.1f%% is below %.1f%%", *m.Coverage, g.MinCoverage))
@@ -500,13 +500,13 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 		rep.Reasons = append(rep.Reasons, fmt.Sprintf("coverage dropped %.1f points (allowed %.1f)", -*m.CoverageDelta, g.MaxCoverageDrop))
 	}
 	if m.OpenDefects["critical"] > g.MaxOpenCritical {
-		rep.Reasons = append(rep.Reasons, fmt.Sprintf("%d open critical defects (allowed %d)", m.OpenDefects["critical"], g.MaxOpenCritical))
+		rep.Reasons = append(rep.Reasons, fmt.Sprintf("%s (allowed %d)", count(m.OpenDefects["critical"], "open critical defect", "open critical defects"), g.MaxOpenCritical))
 	}
 	if g.MaxOpenHigh >= 0 && m.OpenDefects["high"] > g.MaxOpenHigh {
 		rep.Reasons = append(rep.Reasons, fmt.Sprintf("%d open high defects (allowed %d)", m.OpenDefects["high"], g.MaxOpenHigh))
 	}
 	if g.MaxFlaky >= 0 && len(m.Flaky) > g.MaxFlaky {
-		rep.Reasons = append(rep.Reasons, fmt.Sprintf("%d flaky tests (allowed %d)", len(m.Flaky), g.MaxFlaky))
+		rep.Reasons = append(rep.Reasons, fmt.Sprintf("%s (allowed %d)", count(len(m.Flaky), "flaky test", "flaky tests"), g.MaxFlaky))
 	}
 	rep.Pass = len(rep.Reasons) == 0
 
@@ -523,10 +523,10 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 	rep.Metrics.Score = m.Score
 
 	if len(m.Flaky) > 0 {
-		rep.Advice = append(rep.Advice, fmt.Sprintf("Quarantine and fix the %d flaky tests, starting with %s: flaky tests hide real failures.", len(m.Flaky), m.Flaky[0].Name))
+		rep.Advice = append(rep.Advice, fmt.Sprintf("Quarantine and fix %s, starting with %s: flaky tests hide real failures.", count(len(m.Flaky), "the flaky test", "the flaky tests"), m.Flaky[0].Name))
 	}
 	if len(m.FailedTests) > 0 {
-		rep.Advice = append(rep.Advice, fmt.Sprintf("Fix %d failing tests before release, starting with %s.", len(m.FailedTests), m.FailedTests[0].Name))
+		rep.Advice = append(rep.Advice, fmt.Sprintf("Fix %s before release, starting with %s.", count(len(m.FailedTests), "failing test", "failing tests"), m.FailedTests[0].Name))
 	}
 	if m.CoverageDelta != nil && *m.CoverageDelta < 0 {
 		rep.Advice = append(rep.Advice, "Add tests for the new code: coverage went down against main.")
@@ -629,3 +629,16 @@ func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 type rawJSON json.RawMessage
 
 func (r rawJSON) MarshalJSON() ([]byte, error) { return []byte(r), nil }
+
+// count writes "1 failing test" or "3 failing tests". A leading "the " moves
+// before the number: "the 2 flaky tests".
+func count(n int, one, many string) string {
+	w := many
+	if n == 1 {
+		w = one
+	}
+	if rest, ok := strings.CutPrefix(w, "the "); ok {
+		return fmt.Sprintf("the %d %s", n, rest)
+	}
+	return fmt.Sprintf("%d %s", n, w)
+}

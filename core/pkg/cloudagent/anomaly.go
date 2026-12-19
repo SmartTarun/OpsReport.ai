@@ -141,13 +141,20 @@ func anomalyFinding(s Series, p Point, med, z, change float64) Finding {
 	if !math.IsInf(change, 0) {
 		pct = fmt.Sprintf("%+.0f%%", change*100)
 	}
-	detail := fmt.Sprintf("On %s %s %s to %s %s against a typical %s %s (%s, robust z %.1f).", p.T.Format("2 Jan 2006"), s.Name, dir, trim(p.V), s.Unit, trim(med), s.Unit, pct, z)
+	unit := " " + s.Unit
+	switch s.Unit {
+	case "", "count":
+		unit = ""
+	case "%":
+		unit = "%"
+	}
+	detail := fmt.Sprintf("On %s %s %s to %s%s against a typical %s%s (%s, robust z %.1f).", p.T.Format("2 Jan 2006"), s.Name, dir, trim(p.V), unit, trim(med), unit, pct, z)
 	r := Resource{Address: s.Name, Cloud: s.Cloud}
 	switch s.Kind {
 	case "cost":
 		f := newFinding("ANOM-COST-SPIKE", Anomaly, sev, r, "Spend jumped", detail, "Check what was created or scaled that day (the release history shows every change), and look for runaway autoscaling, data transfer or a forgotten test environment.")
 		if extra := p.V - med; extra > 0 {
-			f.Detail += fmt.Sprintf(" That is about %s %s above a normal day.", trim(round2(extra)), s.Unit)
+			f.Detail += fmt.Sprintf(" That is about %s%s above a normal day.", trim(round2(extra)), unit)
 		}
 		return f
 	case "security":
