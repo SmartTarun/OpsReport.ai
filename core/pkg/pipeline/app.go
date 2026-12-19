@@ -98,7 +98,10 @@ func (e *Engine) recordLock(id string, ev LockEvent) {
 }
 
 // lockObserver turns tfapply journal entries into lock events of a run.
-func (e *Engine) lockObserver(id string) func(journal.Entry) {
+func (e *Engine) lockObserver(id string) func(journal.Entry) { return e.lockObserverIn(id, "") }
+
+// lockObserverIn marks every event with phase (e.g. "rollback") when set.
+func (e *Engine) lockObserverIn(id, phase string) func(journal.Entry) {
 	return func(j journal.Entry) {
 		ev := LockEvent{Time: j.Time, Kind: string(j.Kind), Resource: tfapply.LeaseKey(j.Workspace), Holder: j.Holder, Token: j.LeaseToken}
 		if t, err := time.Parse(time.RFC3339Nano, j.Detail["expiresAt"]); err == nil {
@@ -111,6 +114,12 @@ func (e *Engine) lockObserver(id string) func(journal.Entry) {
 					ev.Detail[k] = v
 				}
 			}
+		}
+		if phase != "" {
+			if ev.Detail == nil {
+				ev.Detail = map[string]string{}
+			}
+			ev.Detail["phase"] = phase
 		}
 		e.recordLock(id, ev)
 	}
