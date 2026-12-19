@@ -55,6 +55,8 @@ type KindInfo struct {
 	DefaultModel string  `json:"defaultModel,omitempty"`
 	BaseURL      string  `json:"baseURL,omitempty"`
 	Fields       []Field `json:"fields"`
+	// Recommended marks the provider the picker suggests first.
+	Recommended bool `json:"recommended,omitempty"`
 }
 
 var (

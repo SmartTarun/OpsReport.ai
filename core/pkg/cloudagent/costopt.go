@@ -110,7 +110,10 @@ func ScanCost(inv Inventory, t *cost.Table, env Env, usage map[string]Usage) []F
 			if ng, ok := nextGen[fam]; ok && size != "" {
 				newer := ng + "." + size
 				p := priceOf(t, with(r, "instance_type", newer))
-				if p > 0 && p < now {
+				switch {
+				case p > 0 && now == 0:
+					add(newFinding("COST-PREVIOUS-GEN", Cost, Info, r, "Older instance generation", it+" is a previous generation and is not in the price table.", "Change instance_type to "+newer+" for better price and performance."), 0)
+				case p > 0 && p < now:
 					add(newFinding("COST-PREVIOUS-GEN", Cost, Low, r, "Older instance generation", it+" costs more than "+newer+" for the same or better performance.", "Change instance_type to "+newer+" (Graviton types need arm64 images)."), now-p)
 				}
 			}

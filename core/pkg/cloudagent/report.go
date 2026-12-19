@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SmartTarun/OpsReport.ai/core/pkg/canonical"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/cost"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/policy"
@@ -64,13 +63,11 @@ func (r Report) Digest() (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-func canonicalJSON(v any) ([]byte, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return canonical.Canonicalize(raw)
-}
+// canonicalJSON is the report's stable encoding. encoding/json writes struct
+// fields in declaration order and map keys sorted, so equal values always
+// give equal bytes. (Package canonical's JCS profile allows integers only,
+// and reports carry money amounts.)
+func canonicalJSON(v any) ([]byte, error) { return json.Marshal(v) }
 
 // Sign returns the report as a DSSE envelope over its canonical JSON.
 func Sign(r Report, signers ...dsse.Signer) (dsse.Envelope, error) {

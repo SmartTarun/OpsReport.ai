@@ -134,3 +134,28 @@ func TestCopilotInCatalog(t *testing.T) {
 		t.Fatalf("no key needed: %v", err)
 	}
 }
+
+// Copilot as the server default (nothing saved in settings), with the local
+// model standing in for people without GitHub and when the bridge is down.
+func TestCopilotAsDefaultWithLocalFallback(t *testing.T) {
+	s, _ := OpenStore(t.TempDir(), nil)
+	bridge, _ := fakeBridge(t)
+	sw := &Switch{Store: s, Default: Copilot{BridgeURL: bridge.URL, Model: "auto"}, Fallback: fixed{"local"}}
+	maya := WithCaller(context.Background(), Caller{Login: "maya"})
+	if got, _ := sw.Chat(maya, conv); got != "local" {
+		t.Fatalf("not connected: %q", got)
+	}
+	s.ConnectGitHub("maya", "maya-gh", "gho_maya_token_1234", "token")
+	if got, err := sw.Chat(maya, conv); got != "copilot:auto:gho_maya_token_1234" || err != nil {
+		t.Fatalf("connected: %q %v", got, err)
+	}
+	bridge.Close()
+	if got, err := sw.Chat(maya, conv); got != "local" || err != nil {
+		t.Fatalf("bridge down: %q %v", got, err)
+	}
+	// without a fallback the error comes through
+	bare := &Switch{Store: s, Default: Copilot{BridgeURL: bridge.URL, Model: "auto"}}
+	if _, err := bare.Chat(WithCaller(context.Background(), Caller{Login: "nobody"}), conv); !errors.Is(err, ErrGitHubNotConnected) {
+		t.Fatalf("got %v", err)
+	}
+}

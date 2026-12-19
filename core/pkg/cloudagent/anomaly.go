@@ -27,7 +27,7 @@ type Series struct {
 type AnomalyOptions struct {
 	Window    int     // baseline points before each point (default 14)
 	Threshold float64 // robust z-score to flag (default 3.5)
-	MinChange float64 // ignore changes smaller than this fraction of the baseline (default 0.2)
+	MinChange float64 // ignore changes smaller than this fraction of the baseline (default 0.5)
 	// LookBack limits flags to the last N points (default all after the window).
 	LookBack int
 }
@@ -40,7 +40,7 @@ func (o AnomalyOptions) norm() AnomalyOptions {
 		o.Threshold = 3.5
 	}
 	if o.MinChange <= 0 {
-		o.MinChange = 0.2
+		o.MinChange = 0.5
 	}
 	return o
 }

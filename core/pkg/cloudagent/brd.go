@@ -53,10 +53,17 @@ func sentences(text string) []string {
 		if line == "" {
 			continue
 		}
-		for _, s := range regexp.MustCompile(`(?:[.!?])\s+(?:[A-Z])`).Split(line, -1) {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
+		start := 0
+		for i := 0; i+2 < len(line); i++ {
+			if (line[i] == '.' || line[i] == '!' || line[i] == '?') && line[i+1] == ' ' && line[i+2] >= 'A' && line[i+2] <= 'Z' {
+				if s := strings.TrimSpace(line[start : i+1]); s != "" {
+					out = append(out, s)
+				}
+				start = i + 2
 			}
+		}
+		if s := strings.TrimSpace(line[start:]); s != "" {
+			out = append(out, s)
 		}
 	}
 	return out
@@ -274,6 +281,7 @@ func ExtractRequirements(name, text string) Requirements {
 			}
 		}
 		switch {
+		case regexp.MustCompile(`(?i)^(non[- ])?functional requirements:?$`).MatchString(s):
 		case regexp.MustCompile(`(?i)^(FR[-\s]?\d+|functional)`).MatchString(s) || regexp.MustCompile(`(?i)\b(must|shall) (allow|let|enable|support) (users|customers|shoppers|staff)`).MatchString(s):
 			req.Functional = append(req.Functional, clip(s, 200))
 		case regexp.MustCompile(`(?i)^(NFR[-\s]?\d+|non[- ]functional)`).MatchString(s):

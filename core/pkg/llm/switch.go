@@ -15,11 +15,28 @@ import (
 // the request context (WithCaller): it passes their own GitHub token, and
 // uses Default instead for someone who has not connected GitHub or for an
 // engagement where an admin blocked Copilot.
+//
+// Default may itself be GitHub Copilot (the recommended setup: everyone on
+// their own Copilot licence). Fallback is then the model used for people who
+// have not connected GitHub, for blocked engagements, and when the Copilot
+// bridge cannot be reached.
 type Switch struct {
-	Store   *Store
-	Scope   string
-	Default Provider
-	Client  *http.Client
+	Store    *Store
+	Scope    string
+	Default  Provider
+	Fallback Provider // used instead of Copilot when Copilot cannot answer (nil: Default, unless Default is Copilot)
+	Client   *http.Client
+}
+
+// fallback is the model that stands in for Copilot.
+func (s *Switch) fallback() Provider {
+	if s.Fallback != nil {
+		return s.Fallback
+	}
+	if _, isCopilot := s.Default.(Copilot); isCopilot {
+		return nil
+	}
+	return s.Default
 }
 
 // Current returns the provider in use and whether it came from settings.
@@ -52,6 +69,8 @@ func (s *Switch) For(ctx context.Context) (Provider, context.Context, error) {
 	c := CallerFrom(ctx)
 	why := error(nil)
 	switch {
+	case s.Store == nil:
+		why = ErrGitHubNotConnected
 	case s.Store.CopilotBlocked(c.Engagement):
 		why = ErrCopilotBlocked
 	default:
@@ -64,8 +83,8 @@ func (s *Switch) For(ctx context.Context) (Provider, context.Context, error) {
 			return p, withGitHubToken(ctx, tok), nil
 		}
 	}
-	if s.Default != nil {
-		return fallback{s.Default, why}, ctx, nil
+	if fb := s.fallback(); fb != nil {
+		return fallback{fb, why}, ctx, nil
 	}
 	return nil, ctx, why
 }
@@ -82,8 +101,11 @@ func (f fallback) Describe() string {
 		d = x.Describe()
 	}
 	reason := "you have not connected GitHub"
-	if errors.Is(f.why, ErrCopilotBlocked) {
+	switch {
+	case errors.Is(f.why, ErrCopilotBlocked):
 		reason = "an admin turned GitHub Copilot off for this engagement"
+	case errors.Is(f.why, errCopilotDown):
+		reason = "GitHub Copilot could not be reached"
 	}
 	if d == "" {
 		return "Local model, because " + reason
@@ -149,8 +171,18 @@ func (s *Switch) Chat(ctx context.Context, msgs []ChatMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p.Chat(ctx, msgs)
+	out, err := p.Chat(ctx, msgs)
+	if _, isCopilot := p.(Copilot); err != nil && isCopilot {
+		// Copilot first, the local model when Copilot is down: answers keep
+		// coming, and the model name shown says which one answered.
+		if fb := s.fallback(); fb != nil {
+			return fallback{fb, errCopilotDown}.Chat(ctx, msgs)
+		}
+	}
+	return out, err
 }
+
+var errCopilotDown = errors.New("llm: GitHub Copilot could not be reached")
 
 // ContextNamer is implemented by providers whose model depends on who asks.
 type ContextNamer interface {

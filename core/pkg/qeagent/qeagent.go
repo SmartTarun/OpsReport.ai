@@ -83,7 +83,7 @@ type TestResult struct {
 	Message string  `json:"message,omitempty"`
 }
 
-// Flaky is a test that both passed and failed on the same code.
+// Flaky is a test whose result flipped between pass and fail more than once.
 type Flaky struct {
 	Name     string  `json:"name"`
 	Passes   int     `json:"passes"`
@@ -321,7 +321,12 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 		return Report{}, fmt.Errorf("%w: give test runs (JUnit XML), coverage or defects", ErrInput)
 	}
 	m := Metrics{OpenDefects: map[string]int{}, Flaky: []Flaky{}, PassRateTrend: []float64{}}
-	type hist struct{ pass, fail int }
+	// A flaky test flips between pass and fail more than once across runs.
+	// One flip from pass to fail is a regression, not flakiness.
+	type hist struct {
+		pass, fail, flips int
+		last              string
+	}
 	h := map[string]*hist{}
 	var latest []TestResult
 	for i, r := range in.Runs {
@@ -344,6 +349,12 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 				x.fail++
 				f++
 			}
+			if t.Status != "skipped" {
+				if x.last != "" && x.last != t.Status {
+					x.flips++
+				}
+				x.last = t.Status
+			}
 		}
 		rate := 0.0
 		if p+f > 0 {
@@ -357,7 +368,7 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 	m.Runs = len(in.Runs)
 	flaky := map[string]bool{}
 	for name, x := range h {
-		if x.pass > 0 && x.fail > 0 {
+		if x.flips >= 2 {
 			flaky[name] = true
 			m.Flaky = append(m.Flaky, Flaky{Name: name, Passes: x.pass, Failures: x.fail, Rate: round1(float64(x.fail) / float64(x.pass+x.fail) * 100)})
 		}
@@ -401,6 +412,9 @@ func (a *Agent) Review(ctx context.Context, in Input) (Report, error) {
 	for _, t := range slow {
 		if len(m.SlowTests) >= 5 || t.Time < 5 {
 			break
+		}
+		if t.Status == "skipped" {
+			continue
 		}
 		m.SlowTests = append(m.SlowTests, t)
 	}
