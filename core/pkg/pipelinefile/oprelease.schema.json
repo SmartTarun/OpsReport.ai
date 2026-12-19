@@ -7,14 +7,20 @@
   "additionalProperties": false,
   "required": [
     "version",
-    "workspaces",
-    "policies",
     "monitoring"
   ],
   "properties": {
     "version": {
       "const": 1,
       "description": "File format version."
+    },
+    "kind": {
+      "enum": [
+        "infra",
+        "app"
+      ],
+      "default": "infra",
+      "description": "infra (default): release Terraform workspaces. app: build, test and deploy application code."
     },
     "name": {
       "type": "string",
@@ -76,6 +82,51 @@
       "additionalProperties": {
         "$ref": "#/$defs/environment"
       }
+    },
+    "build": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "description": "kind: app. Build and test commands, run in order at the repository root without server credentials. Any failure stops the pipeline."
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/relpath"
+          },
+          "description": "Build outputs (files or directories) to fingerprint, seal in the signed build attestation and deploy."
+        }
+      },
+      "description": "kind: app. The package is built once and every environment deploys the same one."
+    },
+    "deploy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run"
+      ],
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Deploys the package to one environment, under that environment's deploy lock, with the server's credentials. Gets OPRELEASE_ENVIRONMENT, OPRELEASE_COMMIT, OPRELEASE_PACKAGE_DIR and OPRELEASE_PACKAGE_DIGEST."
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Default 10m, at most 1h."
+        }
+      },
+      "description": "kind: app."
     }
   },
   "$defs": {
@@ -463,6 +514,105 @@
           "description": "Added to monitoring.probes in this environment."
         }
       }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "run"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Shell command. The server must allow scripts (OPRELEASE_RUN_SCRIPTS=true)."
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration",
+          "description": "Default 10m, at most 1h."
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "kind": {
+        "const": "app"
+      }
+    },
+    "required": [
+      "kind"
+    ]
+  },
+  "then": {
+    "required": [
+      "build",
+      "package",
+      "deploy"
+    ],
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "workspaces"
+          ]
+        },
+        {
+          "required": [
+            "checks"
+          ]
+        },
+        {
+          "required": [
+            "policies"
+          ]
+        },
+        {
+          "required": [
+            "modules"
+          ]
+        },
+        {
+          "required": [
+            "artifacts"
+          ]
+        },
+        {
+          "required": [
+            "cost"
+          ]
+        }
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "workspaces",
+      "policies"
+    ],
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "build"
+          ]
+        },
+        {
+          "required": [
+            "package"
+          ]
+        },
+        {
+          "required": [
+            "deploy"
+          ]
+        }
+      ]
     }
   }
 }

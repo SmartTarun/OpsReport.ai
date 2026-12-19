@@ -9,7 +9,7 @@ func Template(name, schemaURL string) string {
 		name = "my-service"
 	}
 	return strings.NewReplacer("{{name}}", name, "{{schema}}", schemaURL).Replace(`# yaml-language-server: $schema={{schema}}
-# Oprelease pipeline. Stages run in a fixed, safe order:
+# Ops-release.ai pipeline. Stages run in a fixed, safe order:
 #   checks -> plan -> signed bundle (policy + cost gates) -> preflight
 #   -> approvals -> lease-locked apply -> verify -> known-good or rollback
 version: 1

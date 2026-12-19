@@ -2,6 +2,7 @@ package lease
 
 import (
 	"context"
+	"sort"
 	"sync"
 )
 
@@ -31,4 +32,21 @@ func (s *MemStore) CompareAndSwap(_ context.Context, key string, expect uint64, 
 	next.Takeover, next.Previous = false, nil
 	s.m[key] = next
 	return true, nil
+}
+
+// Lister is a Store that can list its records (for operators and the console).
+type Lister interface {
+	List(ctx context.Context) ([]Lease, error)
+}
+
+// List returns every record, sorted by key.
+func (s *MemStore) List(context.Context) ([]Lease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Lease, 0, len(s.m))
+	for _, l := range s.m {
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/assistant"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/awsapi"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/codeagent"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/dsse"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/github"
@@ -26,6 +27,7 @@ import (
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/llm"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/modules"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/pipeline"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/secretbox"
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 )
 
@@ -76,6 +78,11 @@ func setupConsoleWith(t *testing.T, adjust func(*Options)) *console {
 	gs := &graphsync.Syncer{G: g, Src: graphsync.Sources{Lifecycle: lc, Runs: eng.Store(), Repos: repos, Keys: keys, Engagements: es}}
 	cat := &modules.Catalog{Repo: filepath.Join(dir, "repos", "platform", "modules.git")}
 	as := &assistant.Assistant{Eng: es, Facts: assistant.FactSource{Lifecycle: lc, Runs: eng.Store()}, Modules: cat.List}
+	box, _ := secretbox.New(make([]byte, secretbox.KeySize))
+	conns, err := connectors.Open(filepath.Join(dir, "connections"), box, stubDB{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ai, err := llm.OpenStore(filepath.Join(dir, "ai"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +95,7 @@ func setupConsoleWith(t *testing.T, adjust func(*Options)) *console {
 	agent := &codeagent.Engine{LLM: &llm.Switch{Store: ai, Default: model}}
 	opts := Options{Auth: a, WebhookSecret: secret, Engine: eng, Lifecycle: lc, Repos: repos, Tokens: tk, Graph: g, GraphSync: gs,
 		Modules: cat, ModulesRepo: "platform/modules", Engagements: es, Assistant: as,
-		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props}
+		AISettings: ai, AIDefault: &llm.Config{Kind: llm.KindOllama, Model: "server-model"}, Agent: agent, Proposals: props, Connections: conns}
 	if adjust != nil {
 		adjust(&opts)
 	}
@@ -287,7 +294,7 @@ func TestConsole_HostedRepoPushStartsRelease(t *testing.T) {
 
 func TestConsole_UIServed(t *testing.T) {
 	c := setupConsole(t)
-	for p, want := range map[string]string{"/console/": "Ops-release.ai console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
+	for p, want := range map[string]string{"/console/": "Ops-release.ai console", "/console/app.js": "textContent", "/console/code.js": "/branches`, { method: \"POST\"", "/console/explorer.js": "viewExplorer", "/console/pipelines.js": "pipelinesView", "/console/fde.js": "viewEngagement", "/console/dashboard.js": "viewDashboard", "/console/chat.js": "mountChat", "/console/databases.js": "viewDatabases", "/console/datadash.js": "viewDataDash", "/console/agent.js": "codeAgent", "/console/agent.css": ".agentside",
 		"/console/vendor/monaco/monaco.js": "MonacoEnvironment", "/console/vendor/monaco/editor.worker.js": "", "/console/vendor/monaco/monaco.css": ".monaco-editor"} {
 		res, err := http.Get(c.srv.URL + p)
 		if err != nil || res.StatusCode != 200 {

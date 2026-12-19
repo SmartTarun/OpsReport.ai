@@ -39,14 +39,22 @@ func (o Ollama) base() string {
 // Name is the model name.
 func (o Ollama) Name() string { return o.Model }
 
+// Local reports whether Ollama runs on this machine (or beside it in the
+// same compose project), so prompts never leave it.
+func (o Ollama) Local() bool {
+	switch strings.Split(hostOf(o.base()), ":")[0] {
+	case "localhost", "127.0.0.1", "host.docker.internal", "ollama":
+		return true
+	}
+	return false
+}
+
 // Describe says where data goes.
 func (o Ollama) Describe() string {
-	switch host := hostOf(o.base()); strings.Split(host, ":")[0] {
-	case "localhost", "127.0.0.1", "host.docker.internal", "ollama":
+	if o.Local() {
 		return "running locally through Ollama; no data leaves this machine"
-	default:
-		return "running through Ollama; prompts are sent to " + host
 	}
+	return "running through Ollama; prompts are sent to " + hostOf(o.base())
 }
 
 // ErrModelMissing means Ollama is running but the model is not pulled.
