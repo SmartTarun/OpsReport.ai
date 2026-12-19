@@ -42,7 +42,7 @@ func init() {
 	Kinds = append(Kinds, KindInfo{Kind: KindCopilot, Label: "GitHub Copilot (each person's own account)", Vendor: "GitHub",
 		DataNote: "Each person connects their own GitHub account and uses their Copilot licence: there is no shared key and no new AI bill. " +
 			"Prompts are sent to GitHub's models under that licence. People who have not connected GitHub, and engagements where an admin blocked Copilot, get the server's local model.",
-		DefaultModel: "auto", BaseURL: CopilotBridgeURL,
+		DefaultModel: "auto", BaseURL: CopilotBridgeURL, Recommended: true,
 		Fields: []Field{with(fModel, "auto (or a model id from your Copilot plan)"),
 			{Name: "baseURL", Label: "Copilot bridge URL", Placeholder: CopilotBridgeURL, Required: true},
 			{Name: "apiKey", Label: "Bridge key (optional, if the bridge has COPILOT_BRIDGE_KEY)", Secret: true}}})

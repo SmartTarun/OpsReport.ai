@@ -1,0 +1,44 @@
+[
+ {
+  "id": "ACME-101",
+  "severity": "critical",
+  "status": "open",
+  "component": "checkout",
+  "foundIn": "qa",
+  "created": "2026-12-15T09:00:00Z"
+ },
+ {
+  "id": "ACME-102",
+  "severity": "high",
+  "status": "open",
+  "component": "checkout",
+  "foundIn": "production",
+  "created": "2026-12-08T09:00:00Z"
+ },
+ {
+  "id": "ACME-103",
+  "severity": "high",
+  "status": "resolved",
+  "component": "search",
+  "foundIn": "qa",
+  "created": "2026-11-08T09:00:00Z",
+  "resolved": "2026-11-12T09:00:00Z"
+ },
+ {
+  "id": "ACME-104",
+  "severity": "medium",
+  "status": "open",
+  "component": "search",
+  "foundIn": "qa",
+  "created": "2026-12-13T09:00:00Z"
+ },
+ {
+  "id": "ACME-105",
+  "severity": "low",
+  "status": "closed",
+  "component": "cart",
+  "foundIn": "production",
+  "created": "2026-11-28T09:00:00Z",
+  "resolved": "2026-11-29T09:00:00Z"
+ }
+]
