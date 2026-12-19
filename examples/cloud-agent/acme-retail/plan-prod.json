@@ -1,0 +1,442 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.9.8",
+ "resource_changes": [
+  {
+   "address": "aws_security_group.web",
+   "mode": "managed",
+   "type": "aws_security_group",
+   "name": "web",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-web",
+     "ingress": [
+      {
+       "from_port": 443,
+       "to_port": 443,
+       "protocol": "tcp",
+       "cidr_blocks": [
+        "0.0.0.0/0"
+       ]
+      },
+      {
+       "from_port": 22,
+       "to_port": 22,
+       "protocol": "tcp",
+       "cidr_blocks": [
+        "0.0.0.0/0"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "aws_instance.storefront[0]",
+   "mode": "managed",
+   "type": "aws_instance",
+   "name": "storefront[0]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "instance_type": "m5.xlarge",
+     "ami": "ami-0acme01",
+     "metadata_options": [
+      {
+       "http_tokens": "optional"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "aws_instance.storefront[1]",
+   "mode": "managed",
+   "type": "aws_instance",
+   "name": "storefront[1]",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "instance_type": "m5.xlarge",
+     "ami": "ami-0acme01",
+     "metadata_options": [
+      {
+       "http_tokens": "required"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "aws_instance.reporting",
+   "mode": "managed",
+   "type": "aws_instance",
+   "name": "reporting",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "instance_type": "m4.large",
+     "ami": "ami-0acme02",
+     "metadata_options": [
+      {
+       "http_tokens": "required"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "aws_db_instance.orders",
+   "mode": "managed",
+   "type": "aws_db_instance",
+   "name": "orders",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "identifier": "acme-orders",
+     "instance_class": "db.m5.large",
+     "engine": "postgres",
+     "multi_az": true,
+     "publicly_accessible": false,
+     "storage_encrypted": true,
+     "allocated_storage": 200
+    }
+   }
+  },
+  {
+   "address": "aws_db_instance.legacy_reports",
+   "mode": "managed",
+   "type": "aws_db_instance",
+   "name": "legacy_reports",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "identifier": "acme-legacy",
+     "instance_class": "db.t3.medium",
+     "engine": "mysql",
+     "multi_az": false,
+     "publicly_accessible": true,
+     "storage_encrypted": false,
+     "allocated_storage": 50
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket.product_images",
+   "mode": "managed",
+   "type": "aws_s3_bucket",
+   "name": "product_images",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-retail-product-images"
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket_acl.product_images",
+   "mode": "managed",
+   "type": "aws_s3_bucket_acl",
+   "name": "product_images",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-retail-product-images",
+     "acl": "public-read"
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket.invoices",
+   "mode": "managed",
+   "type": "aws_s3_bucket",
+   "name": "invoices",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-retail-invoices"
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket_server_side_encryption_configuration.invoices",
+   "mode": "managed",
+   "type": "aws_s3_bucket_server_side_encryption_configuration",
+   "name": "invoices",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-retail-invoices"
+    }
+   }
+  },
+  {
+   "address": "aws_s3_bucket_lifecycle_configuration.invoices",
+   "mode": "managed",
+   "type": "aws_s3_bucket_lifecycle_configuration",
+   "name": "invoices",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-retail-invoices"
+    }
+   }
+  },
+  {
+   "address": "aws_ebs_volume.search_data",
+   "mode": "managed",
+   "type": "aws_ebs_volume",
+   "name": "search_data",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "size": 500,
+     "type": "gp2",
+     "encrypted": false
+    }
+   }
+  },
+  {
+   "address": "aws_ebs_volume.old_backup",
+   "mode": "managed",
+   "type": "aws_ebs_volume",
+   "name": "old_backup",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "size": 200,
+     "type": "gp3",
+     "encrypted": true
+    }
+   }
+  },
+  {
+   "address": "aws_eip.old_bastion",
+   "mode": "managed",
+   "type": "aws_eip",
+   "name": "old_bastion",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "domain": "vpc"
+    }
+   }
+  },
+  {
+   "address": "aws_iam_policy.ci_deployer",
+   "mode": "managed",
+   "type": "aws_iam_policy",
+   "name": "ci_deployer",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-ci-deployer",
+     "policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}]}"
+    }
+   }
+  },
+  {
+   "address": "aws_cloudwatch_log_group.app",
+   "mode": "managed",
+   "type": "aws_cloudwatch_log_group",
+   "name": "app",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "/acme/storefront",
+     "retention_in_days": 0
+    }
+   }
+  },
+  {
+   "address": "aws_lb.storefront",
+   "mode": "managed",
+   "type": "aws_lb",
+   "name": "storefront",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-storefront",
+     "load_balancer_type": "application"
+    }
+   }
+  },
+  {
+   "address": "azurerm_storage_account.loyalty",
+   "mode": "managed",
+   "type": "azurerm_storage_account",
+   "name": "loyalty",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acmeloyalty",
+     "allow_nested_items_to_be_public": true,
+     "https_traffic_only_enabled": true,
+     "min_tls_version": "TLS1_0"
+    }
+   }
+  },
+  {
+   "address": "azurerm_network_security_group.loyalty",
+   "mode": "managed",
+   "type": "azurerm_network_security_group",
+   "name": "loyalty",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-loyalty-nsg",
+     "security_rule": [
+      {
+       "name": "rdp",
+       "direction": "Inbound",
+       "access": "Allow",
+       "protocol": "Tcp",
+       "source_address_prefix": "*",
+       "destination_port_range": "3389"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "azurerm_key_vault.loyalty",
+   "mode": "managed",
+   "type": "azurerm_key_vault",
+   "name": "loyalty",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-loyalty-kv",
+     "purge_protection_enabled": true
+    }
+   }
+  },
+  {
+   "address": "google_compute_firewall.analytics",
+   "mode": "managed",
+   "type": "google_compute_firewall",
+   "name": "analytics",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-analytics",
+     "direction": "INGRESS",
+     "source_ranges": [
+      "0.0.0.0/0"
+     ],
+     "allow": [
+      {
+       "protocol": "tcp",
+       "ports": [
+        "5432"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "address": "google_storage_bucket_iam_member.exports",
+   "mode": "managed",
+   "type": "google_storage_bucket_iam_member",
+   "name": "exports",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "bucket": "acme-exports",
+     "role": "roles/storage.objectViewer",
+     "member": "allUsers"
+    }
+   }
+  },
+  {
+   "address": "google_compute_instance.etl",
+   "mode": "managed",
+   "type": "google_compute_instance",
+   "name": "etl",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "acme-etl",
+     "machine_type": "e2-standard-4",
+     "scheduling": [
+      {
+       "preemptible": false,
+       "provisioning_model": "STANDARD"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

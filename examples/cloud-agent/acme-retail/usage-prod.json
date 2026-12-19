@@ -1,0 +1,25 @@
+{
+ "aws_instance.reporting": {
+  "cpuAvg": 1.1,
+  "cpuP95": 3.2,
+  "days": 30
+ },
+ "aws_instance.storefront[0]": {
+  "cpuAvg": 14,
+  "cpuP95": 31,
+  "days": 30
+ },
+ "aws_instance.storefront[1]": {
+  "cpuAvg": 13,
+  "cpuP95": 29,
+  "days": 30
+ },
+ "aws_ebs_volume.old_backup": {
+  "days": 30,
+  "attached": false
+ },
+ "aws_eip.old_bastion": {
+  "days": 30,
+  "attached": false
+ }
+}

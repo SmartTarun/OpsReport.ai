@@ -1,0 +1,45 @@
+{
+ "SchemaVersion": 2,
+ "ArtifactName": "acme/storefront:1.14.2",
+ "ArtifactType": "container_image",
+ "Results": [
+  {
+   "Target": "acme/storefront:1.14.2 (debian 12.5)",
+   "Class": "os-pkgs",
+   "Type": "debian",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-0001",
+     "PkgName": "openssl",
+     "InstalledVersion": "3.0.11-1",
+     "FixedVersion": "3.0.15-1",
+     "Severity": "CRITICAL",
+     "Title": "openssl: remote code execution in TLS handshake (dummy)"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-0002",
+     "PkgName": "zlib",
+     "InstalledVersion": "1.2.13",
+     "FixedVersion": "",
+     "Severity": "LOW",
+     "Title": "zlib: minor issue (dummy)"
+    }
+   ]
+  },
+  {
+   "Target": "app/package-lock.json",
+   "Class": "lang-pkgs",
+   "Type": "npm",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "GHSA-acme-0003",
+     "PkgName": "express",
+     "InstalledVersion": "4.18.1",
+     "FixedVersion": "4.21.2",
+     "Severity": "HIGH",
+     "Title": "express: open redirect (dummy)"
+    }
+   ]
+  }
+ ]
+}
