@@ -472,10 +472,13 @@ func (l *layout) resultsPage(title, notes string, rs []DeckResult) {
 	if len(rs) == 0 {
 		return
 	}
+	// The large numbers are the first three measured figures: dates and
+	// versions go to the table.
 	var k [][2]string
-	for i, r := range rs {
-		if i == 3 {
-			break
+	for _, r := range rs {
+		l := strings.ToLower(r.Label)
+		if len(k) == 3 || !strings.ContainsAny(r.Value, "0123456789") || strings.Contains(l, "as of") || strings.Contains(l, "version") || strings.Contains(l, "date") {
+			continue
 		}
 		k = append(k, [2]string{clip(r.Value, 24), clip(r.Label, 40)})
 	}
@@ -491,7 +494,7 @@ func (l *layout) resultsPage(title, notes string, rs []DeckResult) {
 		notes += " Sources: " + strings.Join(src, "; ") + "."
 	}
 	els := l.kpis(108, k...)
-	if len(rows) <= 3 {
+	if len(rows) <= len(k) {
 		l.page(title, notes, els...)
 		return
 	}

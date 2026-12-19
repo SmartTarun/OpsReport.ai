@@ -171,3 +171,26 @@ func TestBearerToken(t *testing.T) {
 		t.Fatalf("no bearer support: %d", rec.Code)
 	}
 }
+
+// A person given a role on the Admin page signs in with GitHub without
+// being listed in the server's settings; removing the role ends it.
+func TestLoginFlow_PersonWithARoleGetsIn(t *testing.T) {
+	srv, a := app(t, fakeGitHub(t, "jordan"))
+	known := false
+	a.Known = func(l string) bool { return known && l == "jordan" }
+	if code, _ := get(t, client(), srv.URL+"/auth/login"); code != 403 {
+		t.Fatalf("before the role: %d", code)
+	}
+	known = true
+	c := client()
+	if code, _ := get(t, c, srv.URL+"/auth/login"); code != 200 {
+		t.Fatalf("with a role: %d", code)
+	}
+	if code, _ := get(t, c, srv.URL+"/api/me"); code != 200 {
+		t.Fatalf("session: %d", code)
+	}
+	known = false
+	if code, _ := get(t, c, srv.URL+"/api/me"); code != 401 {
+		t.Fatalf("role removed, still in: %d", code)
+	}
+}

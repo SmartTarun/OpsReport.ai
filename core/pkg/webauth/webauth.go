@@ -145,7 +145,7 @@ func (a *Authenticator) FromRequest(r *http.Request) (Identity, error) {
 			return Identity{}, ErrNoSession
 		}
 		login, ok := a.Bearer(strings.TrimSpace(tok))
-		if !ok || !(a.allowed(login) || (a.OIDC != nil && a.Known != nil && a.Known(login))) {
+		if !ok || !(a.allowed(login) || (a.Known != nil && a.Known(login))) {
 			return Identity{}, ErrNoSession
 		}
 		return Identity{Login: login, Via: "token", Expires: a.now().Add(time.Minute).Unix()}, nil
@@ -225,8 +225,8 @@ func (a *Authenticator) Callback(w http.ResponseWriter, r *http.Request) {
 		signInFailed(w, http.StatusBadGateway, "GitHub could not be reached to read your account. Please try again in a minute.")
 		return
 	}
-	if !a.allowed(u.Login) {
-		signInFailed(w, http.StatusForbidden, "The account "+u.Login+" does not have access to this console. Ask the person who runs it to add you, or sign in with another account.")
+	if !a.allowedID(Identity{Login: u.Login, Via: "github"}) {
+		signInFailed(w, http.StatusForbidden, "The account "+u.Login+" does not have access to this console. Ask an admin to give you a role on the Admin page, or sign in with another account.")
 		return
 	}
 	a.startSession(w, r, Identity{Login: u.Login, ID: u.ID, Via: "github"})
