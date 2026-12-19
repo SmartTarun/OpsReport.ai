@@ -19,6 +19,7 @@ const PIPELINE_KINDS = {
       ["verify", "Verify", ["verify.started", "verify.healthy", "verify.unhealthy"]],
     ] },
 };
+const runNo = (id) => "#" + parseInt(String(id).split("-").pop(), 10);
 const kindOf = (r) => (r.kind === "app" ? "app" : "infra");
 const finished = (r) => !["queued", "running"].includes(r.status);
 
@@ -31,7 +32,7 @@ const LOCK_WORDS = {
   "rollback.started": "Rolling back, still holding the lock", "rollback.succeeded": "Rolled back to the last good release", "rollback.failed": "Rollback failed",
   "lease.released": "Lock released",
 };
-const lockTone = (k) => (/failed|interrupted/.test(k) ? "fail" : k === "lease.released" ? "free" : /takeover|force_unlock|rollback/.test(k) ? "warn" : "ok");
+const lockTone = (k, d) => (d && d.phase === "rollback" && k !== "lease.released" ? "warn" : null) || (/failed|interrupted/.test(k) ? "fail" : k === "lease.released" ? "free" : /takeover|force_unlock|rollback/.test(k) ? "warn" : "ok");
 const lockName = (key) => String(key || "").replace(/^tfstate\//, "").replace(/^deploy\//, "").replace(/hosted:/g, "");
 const secsLeft = (t, now) => Math.max(0, Math.round((new Date(t) - now) / 1000));
 
@@ -42,7 +43,9 @@ function stageStates(r) {
   const out = k.stages.map(([id, title, names]) => {
     const mine = steps.filter((s) => names.includes(s.name));
     let st = mine.some((s) => s.status === "fail") ? "fail" : mine.length ? "ok" : "todo";
-    let note = mine.length ? (mine[mine.length - 1].detail || "") : "";
+    let note = mine.length ? String(mine[mine.length - 1].detail || "").replace(/hosted:/g, "") : "";
+    if (id === "approvals" && /^0 signed/.test(note)) note = "none needed in " + (r.environment || "this environment");
+    if (id === "approvals" && /^\d+ signed approval/.test(note)) note = note.replace(/ verified: \[(.*)\]/, ": $1");
     if (id === "lock") {
       const taken = locks.find((l) => l.kind === "lease.acquired");
       const freed = [...locks].reverse().find((l) => l.kind === "lease.released");
@@ -80,10 +83,10 @@ function lockCard(r, live) {
           ? [" held by ", h("code", {}, l.holder), ` · token ${l.token} · renews every few seconds, expires in ${secsLeft(l.expiresAt, now)} s if the runner stops`]
           : [" expired: its runner stopped. The next run takes it over and clears the stale Terraform lock."]))
     : locks.length ? [h("div", { class: "lockline free" }, h("span", { class: "lk" }, "🔓"), h("b", {}, "Released. "),
-        locks.some((l) => /failed|rollback/.test(l.kind)) ? "The run failed or rolled back, and the lock was still released, as on every path." : "Released as soon as the work was done.")]
+        locks.some((l) => /failed|rollback/.test(l.kind)) || /rolled_back|failed/.test(r.status) ? "The run failed or rolled back, and the lock was still released, as on every path." : "Released as soon as the work was done.")]
       : [h("div", { class: "mute small" }, finished(r) ? "This run never reached the lock." : "Not taken yet: the lock is taken right before " + (kindOf(r) === "app" ? "the deploy." : "the apply."))];
-  const rows = locks.map((l) => h("tr", { class: "lev " + lockTone(l.kind) }, h("td", { class: "small mute nw" }, new Date(l.time).toLocaleTimeString()),
-    h("td", {}, LOCK_WORDS[l.kind] || l.kind, l.detail && l.detail.previousHolder ? h("span", { class: "mute small" }, " from " + l.detail.previousHolder) : null,
+  const rows = locks.map((l) => h("tr", { class: "lev " + lockTone(l.kind, l.detail) }, h("td", { class: "small mute nw" }, new Date(l.time).toLocaleTimeString()),
+    h("td", {}, l.detail && l.detail.phase === "rollback" ? h("b", {}, "Rollback: ") : null, LOCK_WORDS[l.kind] || l.kind, l.detail && l.detail.previousHolder ? h("span", { class: "mute small" }, " from " + l.detail.previousHolder) : null,
       l.detail && l.detail.lockId ? h("span", { class: "mute small" }, " " + l.detail.lockId) : null),
     h("td", { class: "small mono" }, lockName(l.resource)), h("td", { class: "small" }, l.token ? "token " + l.token : ""),
     h("td", { class: "small mute" }, l.kind === "lease.acquired" && l.expiresAt ? "lease " + (l.detail && l.detail.ttl || "") : "")));
@@ -131,9 +134,9 @@ async function viewPipelines() {
     const k = PIPELINE_KINDS[kind], mine = real.filter((r) => kindOf(r) === kind);
     return h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, k.title), h("span", { class: "small mute" }, kind === "app" ? "kind: app" : "kind: infra")),
       h("p", { class: "small mute", style: "margin:4px 0 8px" }, k.what),
-      h("div", { class: "stagepath" }, ...k.stages.map((s) => h("span", {}, s[1])), h("span", {}, "Verify → known-good or rollback")),
+      h("div", { class: "stagepath" }, ...k.stages.map((s) => h("span", {}, s[1])), h("span", {}, "Known-good, or roll back")),
       mine.length ? h("table", { style: "margin-top:10px" }, h("tr", {}, ...["Run", "Repository", "Environment", "Commit", "Status", "Started"].map((t) => h("th", {}, t))),
-        ...mine.slice(0, 25).map((r) => h("tr", {}, h("td", { class: "mono small" }, h("a", { href: "#/runs/" + r.id }, short(r.id, 12))), h("td", { class: "nw" }, repoName(r.repo)),
+        ...mine.slice(0, 25).map((r) => h("tr", {}, h("td", { class: "mono small" }, h("a", { href: "#/runs/" + r.id }, "Run " + runNo(r.id))), h("td", { class: "nw" }, repoName(r.repo)),
           h("td", {}, r.environment || "–"), h("td", { class: "mono" }, short(r.commit, 7)), h("td", {}, chip(r.status)), h("td", { class: "small mute nw" }, when(r.createdAt)))))
         : h("div", { class: "mute small", style: "margin-top:8px" }, kind === "app" ? "No application runs yet. Push a repository whose .oprelease.yml says kind: app." : "No infrastructure runs yet."));
   };
@@ -146,7 +149,7 @@ async function viewRun(id) {
   const hash = location.hash;
   const [r, live] = await Promise.all([api("/api/runs/" + id), api("/api/pipeline/locks").catch(() => ({ locks: [] }))]);
   const k = PIPELINE_KINDS[kindOf(r)];
-  page(k.title, h("span", {}, h("a", { href: "#/runs" }, "Pipelines"), " / ", repoName(r.repo), r.environment ? " → " + r.environment : "",
+  page(k.title + " · Run " + runNo(r.id), h("span", {}, h("a", { href: "#/runs" }, "Pipelines"), " / ", repoName(r.repo), r.environment ? " → " + r.environment : "",
     " · commit ", h("code", {}, short(r.commit, 8)), " · pushed by ", personName(r.pusher), " · ", chip(r.status)),
   stageStrip(r), r.reason ? h("div", { class: "card small" }, r.reason) : null, lockCard(r, live), runDetails(r),
   h("details", { class: "card" }, h("summary", {}, `Every step (${(r.steps || []).length})`),

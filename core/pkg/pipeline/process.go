@@ -252,7 +252,7 @@ func (e *Engine) rollback(ctx context.Context, r Run, kg KnownGood, trigger stri
 			return fail(fmt.Errorf("workspace %s is not in the known-good release", ws))
 		}
 		sb, _ := kp.binding(ws)
-		res, aerr := e.exec.Apply(ctx, tfapply.Request{Workspace: ws, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest, Observe: e.lockObserver(r.ID)})
+		res, aerr := e.exec.Apply(ctx, tfapply.Request{Workspace: ws, Dir: w.Dir, PlanFile: w.Plan, PlanDigest: sb.PlanDigest, Observe: e.lockObserverIn(r.ID, "rollback")})
 		sum := ApplySummary{Workspace: ws, Status: string(res.Status), LeaseToken: res.LeaseToken, Recovered: res.Recovered}
 		if aerr != nil {
 			sum.Error = aerr.Error()
