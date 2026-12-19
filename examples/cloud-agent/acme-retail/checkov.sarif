@@ -1,0 +1,44 @@
+{
+ "version": "2.1.0",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "name": "checkov",
+     "rules": [
+      {
+       "id": "CKV_AWS_20",
+       "shortDescription": {
+        "text": "S3 bucket allows public READ (dummy)"
+       },
+       "properties": {
+        "severity": "HIGH"
+       }
+      }
+     ]
+    }
+   },
+   "results": [
+    {
+     "ruleId": "CKV_AWS_20",
+     "level": "error",
+     "message": {
+      "text": "S3 public read"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "infra/s3.tf"
+        },
+        "region": {
+         "startLine": 12
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,91 @@
+{
+ "format_version": "1.2",
+ "resource_changes": [
+  {
+   "address": "aws_nat_gateway.a",
+   "mode": "managed",
+   "type": "aws_nat_gateway",
+   "name": "a",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "connectivity_type": "public"
+    }
+   }
+  },
+  {
+   "address": "aws_nat_gateway.b",
+   "mode": "managed",
+   "type": "aws_nat_gateway",
+   "name": "b",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "connectivity_type": "public"
+    }
+   }
+  },
+  {
+   "address": "aws_nat_gateway.c",
+   "mode": "managed",
+   "type": "aws_nat_gateway",
+   "name": "c",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "connectivity_type": "public"
+    }
+   }
+  },
+  {
+   "address": "aws_db_instance.orders",
+   "mode": "managed",
+   "type": "aws_db_instance",
+   "name": "orders",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "identifier": "acme-orders-dev",
+     "instance_class": "db.m5.large",
+     "engine": "postgres",
+     "multi_az": true,
+     "publicly_accessible": false,
+     "storage_encrypted": true,
+     "allocated_storage": 50
+    }
+   }
+  },
+  {
+   "address": "aws_instance.storefront",
+   "mode": "managed",
+   "type": "aws_instance",
+   "name": "storefront",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "instance_type": "t2.medium",
+     "metadata_options": [
+      {
+       "http_tokens": "required"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
