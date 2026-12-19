@@ -179,3 +179,26 @@ func Description(ctx context.Context, p Provider) string {
 	}
 	return ""
 }
+
+// KeepsDataLocal reports whether prompts sent to p for this request stay on
+// the customer's machine: only a local Ollama does. Callers use it to decide
+// whether customer data (not just schema) may go into a prompt.
+func KeepsDataLocal(ctx context.Context, p Provider) bool {
+	switch v := p.(type) {
+	case nil:
+		return false
+	case *Switch:
+		q, ctx, err := v.For(ctx)
+		if err != nil {
+			return false
+		}
+		return KeepsDataLocal(ctx, q)
+	case fallback:
+		return KeepsDataLocal(ctx, v.Provider)
+	case Ollama:
+		return v.Local()
+	case *Ollama:
+		return v != nil && v.Local()
+	}
+	return false
+}
