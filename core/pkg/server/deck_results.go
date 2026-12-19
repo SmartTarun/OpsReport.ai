@@ -102,6 +102,13 @@ func humanKey(k string) string {
 	switch strings.ToLower(k) {
 	case "asof", "as_of":
 		return "Figures as of"
+	case "month", "period":
+		return "Period"
+	}
+	for _, suf := range []string{"_pct", "_percent", "-pct"} {
+		if strings.HasSuffix(strings.ToLower(k), suf) {
+			return humanKey(k[:len(k)-len(suf)]) // the value carries the %
+		}
 	}
 	words := strings.Fields(strings.NewReplacer("_", " ", "-", " ").Replace(k))
 	for i, w := range words {
@@ -121,6 +128,9 @@ func figure(key, v string) string {
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil || strings.Contains(strings.ToLower(key), "version") {
 		return v
+	}
+	if kl := strings.ToLower(key); strings.HasSuffix(kl, "pct") || strings.HasSuffix(kl, "percent") || strings.HasSuffix(kl, "rate_pct") {
+		return strconv.FormatFloat(f, 'f', -1, 64) + "%"
 	}
 	if f == float64(int64(f)) && !strings.Contains(v, ".") {
 		return group(strconv.FormatInt(int64(f), 10))

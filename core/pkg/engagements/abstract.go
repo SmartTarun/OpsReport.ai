@@ -22,7 +22,9 @@ type Term struct {
 // nothing leaves the machine.
 type Abstract struct {
 	Document string `json:"document"`
-	Terms    []Term `json:"terms"`
+	// Kind is "lease" or "agreement" (carrier, supply, services, ...).
+	Kind  string `json:"kind"`
+	Terms []Term `json:"terms"`
 	// Missing lists the usual terms the text does not state.
 	Missing []string `json:"missing"`
 	// Flags are things a person should check before relying on the
@@ -210,7 +212,7 @@ func AbstractContract(document, text string) Abstract {
 			seen = append(seen, m[1])
 		}
 	}
-	if len(seen) > 1 {
+	if len(seen) > 1 && strings.Contains(flat, "Tenant") {
 		a.Flags = append(a.Flags, "The text names more than one space ("+strings.Join(seen, ", ")+"): confirm which one this lease covers.")
 	}
 	if _, ok := a.Get("cam_share"); ok {
@@ -218,17 +220,41 @@ func AbstractContract(document, text string) Abstract {
 			a.Flags = append(a.Flags, "No CAM cap found: check whether the lease caps CAM increases.")
 		}
 	}
-	// the date by which the tenant must give renewal notice
-	if exp, ok := a.Get("expiry"); ok {
-		if n, ok := a.Get("notice"); ok {
-			if d, err := time.Parse("January 2, 2006", exp.Value); err == nil {
-				months := firstNumber(strings.Fields(n.Value)[0])
-				dl := minusMonths(d, months)
-				a.Terms = append(a.Terms, Term{Field: "notice_deadline", Label: "Renewal notice deadline", Value: dl.Format("January 2, 2006"),
-					Clause: n.Clause})
-			}
+	// A lease has a landlord-and-tenant shape; anything else is read as a
+	// general agreement, and the lease-only terms are not "missing".
+	n := 0
+	for _, f := range []string{"landlord", "tenant", "premises", "base_rent", "cam_share"} {
+		if _, ok := a.Get(f); ok {
+			n++
 		}
 	}
+	lease := n >= 2
+	a.Kind = "agreement"
+	if lease {
+		a.Kind = "lease"
+	}
+	general := agreementTerms(flat, func(f string) bool { _, ok := a.Get(f); return ok })
+	if lease { // the parties line is the landlord and tenant already
+		kept := general[:0]
+		for _, t := range general {
+			if t.Field != "parties" {
+				kept = append(kept, t)
+			}
+		}
+		general = kept
+		a.Terms = append(a.Terms, general...)
+	} else {
+		kept := a.Terms[:0]
+		for _, t := range a.Terms { // lease terms that matched by chance stay only if they make sense
+			switch t.Field {
+			case "commencement", "expiry", "notice", "renewal", "amendment", "deposit":
+				kept = append(kept, t)
+			}
+		}
+		a.Terms = append(append([]Term{}, general...), kept...)
+		a.Flags = slices.DeleteFunc(a.Flags, func(f string) bool { return strings.Contains(f, "CAM") })
+	}
+	a.finish(lease)
 	return a
 }
 
@@ -253,7 +279,7 @@ func IsContract(d Document, a Abstract) bool {
 	n := 0
 	for _, t := range a.Terms {
 		switch t.Field {
-		case "tenant", "landlord", "expiry", "base_rent", "notice", "renewal", "cam_share":
+		case "tenant", "landlord", "expiry", "base_rent", "notice", "renewal", "cam_share", "parties", "late_penalty", "liability_cap", "service_level", "notice_days":
 			n++
 		}
 	}

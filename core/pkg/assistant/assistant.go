@@ -63,6 +63,7 @@ Rules:
 - Copy figures exactly as the CONTEXT writes them (for example "5 minutes", "12,500 USD").
 - Cite sources inline with their labels, for example [D1] for a document passage, [C1] for a contract term, [R2] for a requirement and [L1] for live delivery data.
 - For a contract figure (rent, escalation, CAM share, CAM cap, notice period, deadline, holdover), use the CONTRACT TERMS: each term is already read from its clause. A CAM share and a CAM cap are different terms; never give one for the other.
+- When the CONTEXT has a WORKED OUT figure, give it as the answer with its working and cite [W1]; do not redo the sum.
 - Be concise: a short answer first, then up to five bullet points.
 - You cannot change anything. Deployments, approvals and requirement sign-offs are done by people in Ops-release.ai. When asked to produce a pipeline file or a go-live plan, say the user can use the "Draft" actions, which create a draft for signed sign-off.`
 
@@ -97,8 +98,11 @@ func Intent(q string) string {
 type grounding struct {
 	Hits  []engagements.Hit // labelled D1, D2, ... by ground
 	Terms []engagements.Hit // contract terms, labelled C1, C2, ...
-	Reqs  []engagements.Requirement
-	Facts []Fact
+	// Worked is a sum worked out from the contract terms for this question
+	// (a notice date, a service credit, a penalty), with its working.
+	Worked string
+	Reqs   []engagements.Requirement
+	Facts  []Fact
 }
 
 // sources is the list shown under an answer: every document passage and live
@@ -114,7 +118,7 @@ func (g grounding) sources() []engagements.Hit {
 
 // citeRE matches citation labels. They are numbered per answer, so labels in
 // earlier answers would point at the wrong sources if a model saw them again.
-var citeRE = regexp.MustCompile(`\s*\[[DRLC]\d+(?:\s*,\s*[DRLC]\d+)*\]`)
+var citeRE = regexp.MustCompile(`\s*\[[DRLCW]\d+(?:\s*,\s*[DRLCW]\d+)*\]`)
 
 func (g grounding) render(e engagements.Engagement) string {
 	var b strings.Builder
@@ -155,6 +159,9 @@ func (g grounding) render(e engagements.Engagement) string {
 			fmt.Fprintf(&b, "[%s] %s: %s\n", t.Label, t.Title, t.Text)
 		}
 	}
+	if g.Worked != "" {
+		b.WriteString("\nWORKED OUT FROM THE CONTRACT TERMS (use this figure and show the working):\n[W1] " + g.Worked + "\n")
+	}
 	b.WriteString("\nLIVE DELIVERY DATA:\n")
 	if len(g.Facts) == 0 {
 		b.WriteString("(no deployments yet for this engagement's repositories)\n")
@@ -186,7 +193,8 @@ func (a *Assistant) ground(e engagements.Engagement, q string) grounding {
 	for i := range hits {
 		hits[i].Label = fmt.Sprintf("D%d", i+1)
 	}
-	return grounding{Hits: hits, Terms: contractTerms(a.Eng.Abstracts(e.ID), q), Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
+	abs := a.Eng.Abstracts(e.ID)
+	return grounding{Hits: hits, Terms: contractTerms(abs, q), Worked: contractMath(q, abs), Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
 }
 
 // Ask records the user's question and the assistant's answer. Requests to
@@ -254,7 +262,13 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 					text += "\n\nCheck before relying on this: " + strings.Join(bad, ", ") + " is not written in the documents or the scope."
 				}
 			}
-			text += termCheck(question, text, a.Eng.Abstracts(e.ID))
+			abs := a.Eng.Abstracts(e.ID)
+			text += termCheck(question, text, abs)
+			// the worked figure is always shown with its working, whatever
+			// the model made of it
+			if g.Worked != "" && !strings.Contains(text, lastFigure(g.Worked)) {
+				text += "\n\n" + g.Worked
+			}
 			msg.Text, msg.Mode = text, llm.ModelName(ctx, a.LLM)
 			return a.Eng.AppendMessage(eid, msg)
 		}
@@ -345,6 +359,9 @@ func clip(s string, n int) string {
 func offlineAnswer(e engagements.Engagement, q string, g grounding, why string) string {
 	var b strings.Builder
 	b.WriteString("Here is what the engagement record says (" + why + ", so this is a search answer):\n")
+	if g.Worked != "" {
+		b.WriteString("\n• [W1] " + g.Worked)
+	}
 	if t := askedTerm(q, g.Terms); t != nil {
 		fmt.Fprintf(&b, "\n• [%s] %s: %s", t.Label, t.Title, clip(t.Text, 400))
 	}

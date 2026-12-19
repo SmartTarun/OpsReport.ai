@@ -789,3 +789,27 @@ NFR-5 Budget: cloud spend under USD 150 per month for the platform. Preferred cl
 		}
 	}
 }
+
+// The cold-chain BRD: 99.9% at low volume is still serverless, the named
+// region is used, the users line is read, and over-budget options say so.
+func TestAdviceLowVolumeHighAvailability(t *testing.T) {
+	brd := `NFR-1 Users: 40 internal users (dispatch, quality, finance). About 2,000 shipments and 15,000 report views a month.
+NFR-2 Availability 99.9% per month during shipping hours.
+NFR-3 Data stays in the United States; us-east-2 (Ohio) preferred, us-east-1 acceptable.
+NFR-5 Budget: cloud spend under USD 200 per month. Preferred cloud AWS.`
+	req := ExtractRequirements("brd.docx", brd)
+	if req.Users == nil || req.Users.Value != "40 internal" || req.PreferredRegion == nil || req.PreferredRegion.Value != "us-east-2" {
+		t.Fatalf("users %+v region %+v", req.Users, req.PreferredRegion)
+	}
+	a := (&Agent{}).Advise(context.Background(), req, nil)
+	o := a.Options[0]
+	if o.Cloud != AWS || o.Pattern != "Serverless" || o.Region != "us-east-2 (Ohio)" || o.Monthly > 60 {
+		t.Fatalf("got %s %s %s %.2f", o.Cloud, o.Pattern, o.Region, o.Monthly)
+	}
+	// a tight budget is called out on each option over it
+	req.Budget.Value = "USD 20"
+	a = (&Agent{}).Advise(context.Background(), req, nil)
+	if !strings.Contains(strings.Join(a.Options[0].Watch, " "), "over the USD 20 budget") {
+		t.Fatalf("over budget not flagged: %v", a.Options[0].Watch)
+	}
+}

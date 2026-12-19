@@ -43,8 +43,20 @@ func contractTerms(abs []engagements.Abstract, q string) []engagements.Hit {
 func aboutContracts(abs []engagements.Abstract, q string) []engagements.Abstract {
 	ql := " " + normTitle(q) + " "
 	var out []engagements.Abstract
+	// a party named in every contract (the customer itself) picks none
+	common := map[string]int{}
+	for _, a := range abs {
+		for _, k := range partyKeys(a) {
+			common[k]++
+		}
+	}
 	for _, a := range abs {
 		keys := []string{}
+		for _, k := range partyKeys(a) {
+			if len(abs) == 1 || common[k] < len(abs) {
+				keys = append(keys, k)
+			}
+		}
 		if t, ok := a.Get("tenant"); ok {
 			if f := tokensLower(t.Value); len(f) > 0 {
 				keys = append(keys, f[0]) // "Northwind" from "Northwind Analytics, Inc."
@@ -54,7 +66,7 @@ func aboutContracts(abs []engagements.Abstract, q string) []engagements.Abstract
 			keys = append(keys, normTitle(p.Value))
 		}
 		for _, w := range tokensLower(strings.TrimSuffix(a.Document, ".pdf")) {
-			if len(w) > 3 && w != "lease" && w != "docx" {
+			if len(w) > 3 && !map[string]bool{"lease": true, "docx": true, "agreement": true, "contract": true, "carrier": true, "customer": true, "supply": true}[w] {
 				keys = append(keys, w)
 			}
 		}
@@ -68,6 +80,23 @@ func aboutContracts(abs []engagements.Abstract, q string) []engagements.Abstract
 	return out
 }
 
+// partyKeys are the first words of each named party ("polar" from
+// "Carrier: Polar Freight Inc").
+func partyKeys(a engagements.Abstract) []string {
+	t, ok := a.Get("parties")
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(t.Value, ";") {
+		_, name, _ := strings.Cut(p, ":")
+		if f := tokensLower(name); len(f) > 0 && len(f[0]) > 2 {
+			out = append(out, f[0])
+		}
+	}
+	return out
+}
+
 // termWords maps the words people use to the abstract's fields.
 var termWords = []struct {
 	field string
@@ -75,7 +104,11 @@ var termWords = []struct {
 }{
 	{"cam_cap", regexp.MustCompile(`(?i)\b(cam|operating|service charge)\b.*\bcap\b|\bcap\b.*\bcam\b`)},
 	{"cam_share", regexp.MustCompile(`(?i)\b(share|pro-?rata|proportion)\b`)},
-	{"notice_deadline", regexp.MustCompile(`(?i)\b(deadline|by when|last day|what date)\b.*\b(notice|renew)|\b(notice|renew)\w*\b.*\b(deadline|by when|last day|what date)\b`)},
+	{"notice_deadline", regexp.MustCompile(`(?i)\b(deadline|by when|last day|what date|by what date|when must)\b.*\b(notice|renew)|\b(notice|renew)\w*\b.*\b(deadline|by when|last day|what date)\b`)},
+	{"service_credit", regexp.MustCompile(`(?i)\bservice credit|\bcredit\w*\b.*\b(owe|due|sla|service level)\b`)},
+	{"liability_cap", regexp.MustCompile(`(?i)\bliab\w*\b.*\bcap\b|\b(excursion|spoil\w*|damage|cargo)\b.*\b(cap|limit|liab)\w*`)},
+	{"late_penalty", regexp.MustCompile(`(?i)\blate\b.*\b(penalt|charge|credit)\w*|\bpenalt\w*\b.*\blate\b`)},
+	{"service_level", regexp.MustCompile(`(?i)\bservice level\b|\bsla\b|\bon-?time target\b`)},
 	{"notice", regexp.MustCompile(`(?i)\bnotice period\b|\bhow (much|many months'?) notice\b`)},
 	{"holdover", regexp.MustCompile(`(?i)\bhold ?over\b`)},
 	{"escalation", regexp.MustCompile(`(?i)\b(escalat|increase|bump|step)\w*\b.*\brent\b|\brent\b.*\b(escalat|increase)\w*`)},
@@ -120,6 +153,11 @@ func contractName(a engagements.Abstract) string {
 	if t, ok := a.Get("tenant"); ok {
 		return t.Value
 	}
+	if t, ok := a.Get("parties"); ok { // the counterparty, named second
+		ps := strings.Split(t.Value, ";")
+		_, name, _ := strings.Cut(ps[len(ps)-1], ":")
+		return strings.TrimSpace(name)
+	}
 	return a.Document
 }
 
@@ -132,7 +170,7 @@ func askedTerm(q string, terms []engagements.Hit) *engagements.Hit {
 		}
 		var found *engagements.Hit
 		for i, t := range terms {
-			if strings.HasSuffix(t.Title, ", "+fieldLabel(w.field)) {
+			if l := strings.ToLower(fieldLabel(w.field)); l != "" && (strings.HasSuffix(strings.ToLower(t.Title), ", "+l) || strings.HasSuffix(strings.ToLower(t.Title), " "+l)) {
 				if found != nil {
 					return nil
 				}
@@ -145,6 +183,7 @@ func askedTerm(q string, terms []engagements.Hit) *engagements.Hit {
 }
 
 func fieldLabel(field string) string {
-	return map[string]string{"cam_cap": "CAM cap", "cam_share": "CAM share", "notice_deadline": "Renewal notice deadline", "notice": "Renewal notice",
+	return map[string]string{"cam_cap": "CAM cap", "cam_share": "CAM share", "notice_deadline": "Notice deadline", "notice": "Renewal notice",
+		"service_credit": "Service credit", "liability_cap": "Liability cap", "late_penalty": "Late penalty", "service_level": "Service level",
 		"holdover": "Holdover rent", "escalation": "Escalation", "expiry": "Expiry", "base_rent": "Base rent"}[field]
 }
