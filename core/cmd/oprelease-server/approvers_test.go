@@ -9,7 +9,7 @@ import (
 
 func TestApplyApprovers(t *testing.T) {
 	cfg := lifecycle.Example()
-	if err := applyApprovers(&cfg, "qa=qa-lead, release-manager; prod=release-manager"); err != nil {
+	if err := applyApprovers(&cfg, "qa=qa-lead, release-manager; prod=release-manager, platform"); err != nil {
 		t.Fatal(err)
 	}
 	if e, _ := cfg.Environment("qa"); !slices.Equal(e.Approvers, []string{"qa-lead", "release-manager"}) {
@@ -18,7 +18,7 @@ func TestApplyApprovers(t *testing.T) {
 	if e, _ := cfg.Environment("dev"); len(e.Approvers) != 0 {
 		t.Fatalf("dev %v", e.Approvers)
 	}
-	for _, bad := range []string{"staging=x", "prod", "prod=bad name"} {
+	for _, bad := range []string{"staging=x", "prod", "prod=bad name", "prod=release-manager"} { // prod needs 2 approvals
 		c := lifecycle.Example()
 		if err := applyApprovers(&c, bad); err == nil {
 			t.Errorf("%q accepted", bad)

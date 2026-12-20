@@ -434,6 +434,23 @@ func (o Options) registerEngagements(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
+		// Linked to a release that is already live in its last environment:
+		// it is delivered now, not at the release's next deployment.
+		if lc := o.Lifecycle; lc != nil {
+			for _, l := range q.Delivery {
+				if l.Kind != "release" {
+					continue
+				}
+				if n, err := lc.Next(l.Ref); err == nil && n.Waiting == "done" {
+					es.MarkDelivered(l.Ref, n.Detail)
+				}
+			}
+			for _, x := range es.Requirements(r.PathValue("id")) {
+				if x.ID == q.ID {
+					q = x
+				}
+			}
+		}
 		o.reindex()
 		writeJSON(w, http.StatusOK, q)
 	})

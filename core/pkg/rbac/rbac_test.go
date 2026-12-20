@@ -61,6 +61,9 @@ func TestScopesTeamsAndGroups(t *testing.T) {
 	}
 	s.SetTeamItems(ret.ID, []string{"greenleaf", "northbank"}, nil, "root")                  // northbank moves to retail...
 	s.SetTeamItems(pay.ID, []string{"northbank"}, []string{"maya/payments-gateway"}, "root") // ...and back
+	if tm, _ := s.SetTeamItems(pay.ID, []string{"northbank"}, []string{"hosted:maya/payments-gateway"}, "root"); len(tm.Repos) != 1 || tm.Repos[0] != "maya/payments-gateway" {
+		t.Fatalf("a repository given as a release names it is stored as owner/name: %v", tm.Repos)
+	}
 	if s.TeamOf(Scope{Engagement: "northbank"}) != pay.ID || s.TeamOf(Scope{Repo: "maya/payments-gateway"}) != pay.ID {
 		t.Fatal("team of")
 	}

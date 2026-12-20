@@ -343,6 +343,12 @@ func (s *Store) SetTeamItems(id string, engagements, repos []string, actor strin
 		sort.Strings(out)
 		return out
 	}
+	// Repositories are scoped as owner/name, the way releases name them once
+	// the source prefix is off; "hosted:owner/name" (as a release shows it)
+	// would otherwise never match and quietly leave the team without access.
+	for k, r := range repos {
+		repos[k] = strings.TrimPrefix(strings.TrimSpace(r), "hosted:")
+	}
 	engagements, repos = clean(engagements), clean(repos)
 	old := s.d
 	s.d.Teams = slices.Clone(s.d.Teams)

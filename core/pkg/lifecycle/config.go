@@ -19,6 +19,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // Environment is a deployment target with its own Terraform state and
@@ -96,6 +97,11 @@ func (c Config) Validate() error {
 			if !loginRE.MatchString(a) {
 				return bad("environment %q: approver %q is not a valid login", e.Name, a)
 			}
+		}
+		// A list shorter than the count can never be satisfied: every
+		// deployment there would wait for approval forever.
+		if n := len(e.Approvers); n > 0 && n < e.Approvals {
+			return bad("environment %q needs %d approvals but only %d person(s) may approve (%s): add approvers or lower the count", e.Name, e.Approvals, n, strings.Join(e.Approvers, ", "))
 		}
 		envs[e.Name] = true
 	}

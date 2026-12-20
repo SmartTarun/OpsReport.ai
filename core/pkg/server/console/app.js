@@ -45,7 +45,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, init);
   if (res.status === 401) { location.href = "/auth/login"; throw new Error("sign in"); }
   const data = res.status === 204 ? null : await res.json();
-  if (!res.ok) throw new Error((data && data.error) || res.statusText);
+  if (!res.ok) { const e = new Error((data && data.error) || res.statusText); e.status = res.status; throw e; }
   return data;
 }
 function toast(msg) {
@@ -320,7 +320,11 @@ async function route() {
     const tabs = parts.length === 1 && subTabs(top);
     if (tabs) $main.prepend(tabs);
     if (features.lifecycles && top !== "approvals") api("/api/approvals").then((i) => setBadge((i || []).filter((x) => x.canDecide).length)).catch(() => {});
-  } catch (e) { page("Something went wrong", e.message); }
+  } catch (e) {
+    if (e.status === 403) page("Not open to your account", e.message + ". Ask the person who runs this engagement if you need it.", h("a", { class: "btn", href: "#/home" }, "Go to Home"));
+    else if (e.status === 404) page("Not found", e.message, h("a", { class: "btn", href: "#/home" }, "Go to Home"));
+    else page("Something went wrong", e.message);
+  }
 }
 (async () => {
   try { me = (await api("/api/me")).login; features = await api("/api/features"); } catch (e) { return; }

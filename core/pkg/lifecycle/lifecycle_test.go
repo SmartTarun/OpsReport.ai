@@ -52,6 +52,7 @@ func TestConfig_Validate(t *testing.T) {
 		func(c *Config) { c.Lifecycles[0].Phases = []string{"dev", "dev"} },
 		func(c *Config) { c.Default = "nope" },
 		func(c *Config) { c.Environments[1].Approvals = -1 },
+		func(c *Config) { c.Environments[1].Approvals, c.Environments[1].Approvers = 2, []string{"only-one"} },
 		func(c *Config) { c.Repos = map[string]string{"o/app": "nope"} },
 	}
 	for i, mut := range bad {

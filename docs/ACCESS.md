@@ -77,7 +77,7 @@ hash-chained audit log in `<data>/rbac/audit.jsonl`.
 | --- | --- |
 | `OPRELEASE_ADMINS` | Logins made organisation admin on start |
 | `OPRELEASE_CUSTOMERS` | Logins made customer sponsors on start |
-| `OPRELEASE_APPROVERS` | `qa=a,b;prod=c`: approvers per environment |
+| `OPRELEASE_APPROVERS` | `qa=a,b;prod=c,d`: approvers per environment (at least as many people as the environment's approval count, or the server will not start) |
 | `OPRELEASE_GROUP_ROLES` | `platform-admins=admin;change-board=approver@prod`: roles for identity-provider groups |
 | `OPRELEASE_DEFAULT_ROLE` | Role of someone signed in with no role: default `delivery-lead` (as before roles existed); `none` to require a role |
 

@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/journal"
@@ -226,7 +227,7 @@ func (x *Executor) Apply(ctx context.Context, req Request) (res Result, err erro
 			Detail: map[string]string{"cause": fmt.Sprint(context.Cause(ka.Context()))}})
 	} else {
 		res.Status = StatusFailed
-		err = errors.Join(fmt.Errorf("%w (exit %d)", ErrApplyFailed, run.ExitCode), runErr)
+		err = errors.Join(fmt.Errorf("%w (exit %d)%s", ErrApplyFailed, run.ExitCode, firstError(run.Stderr)), runErr)
 		x.journal(req, journal.Entry{Kind: journal.KindApplyFailed, IdempotencyKey: key, Workspace: req.Workspace,
 			PlanDigest: req.PlanDigest, Holder: x.c.Holder, LeaseToken: l.Token,
 			Detail: map[string]string{"exitCode": fmt.Sprint(run.ExitCode), "stderrTail": tail(run.Stderr, 2048)}})
@@ -401,4 +402,24 @@ func tail(b []byte, n int) string {
 		b = b[len(b)-n:]
 	}
 	return string(b)
+}
+
+// firstError is Terraform's own reason for a failed apply ("Error: creating
+// SQS Queue ...: Service 'sqs' is not enabled"), so the person reading the
+// run sees why, not only the exit code. The full tail stays in the journal.
+func firstError(stderr []byte) string {
+	t := string(stderr)
+	i := strings.Index(t, "Error: ")
+	if i < 0 {
+		return ""
+	}
+	t = t[i:]
+	if j := strings.Index(t, "\n\n"); j > 0 {
+		t = t[:j]
+	}
+	t = strings.Join(strings.Fields(t), " ")
+	if len(t) > 400 {
+		t = t[:400] + "..."
+	}
+	return ": " + t
 }
