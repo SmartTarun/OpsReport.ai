@@ -466,6 +466,11 @@ func BuildDeck(kind string, e Engagement, reqs []Requirement, dels []Deliverable
 	return d, l.outline, nil
 }
 
+var (
+	periodRE    = regexp.MustCompile(`^\d{4}-\d{2}(-\d{2})?$`)
+	moneyWordRE = regexp.MustCompile(`(?i)\b(value|rent|revenue|cost|credit|penalt|liabil|balance|saving|spend|price|fee|amount|usd|eur|gbp|total|owed|loss|spoil)`)
+)
+
 // resultsPage shows the business figures: the first three as large numbers,
 // all of them in a table, with where each comes from in the notes.
 func (l *layout) resultsPage(title, notes string, rs []DeckResult) {
@@ -474,13 +479,29 @@ func (l *layout) resultsPage(title, notes string, rs []DeckResult) {
 	}
 	// The large numbers are the first three measured figures: dates and
 	// versions go to the table.
-	var k [][2]string
-	for _, r := range rs {
-		l := strings.ToLower(r.Label)
-		if len(k) == 3 || !strings.ContainsAny(r.Value, "0123456789") || strings.Contains(l, "as of") || strings.Contains(l, "version") || strings.Contains(l, "date") {
-			continue
+	// The large numbers are the three that matter most to a customer:
+	// money first, then rates, then counts. Dates, periods and versions go
+	// to the table only.
+	rank := func(r DeckResult) int {
+		l, v := strings.ToLower(r.Label), r.Value
+		switch {
+		case !strings.ContainsAny(v, "0123456789") || periodRE.MatchString(v) || strings.Contains(l, "as of") || strings.Contains(l, "version") ||
+			strings.Contains(l, "date") || l == "period" || strings.Contains(l, "requirements") || strings.Contains(l, "score") || strings.Contains(l, "estimate"):
+			return -1
+		case moneyWordRE.MatchString(l):
+			return 3
+		case strings.HasSuffix(v, "%"):
+			return 2
 		}
-		k = append(k, [2]string{clip(r.Value, 24), clip(r.Label, 40)})
+		return 1
+	}
+	var k [][2]string
+	for want := 3; want >= 1 && len(k) < 3; want-- {
+		for _, r := range rs {
+			if len(k) < 3 && rank(r) == want {
+				k = append(k, [2]string{clip(r.Value, 24), clip(r.Label, 40)})
+			}
+		}
 	}
 	rows := [][]string{}
 	src := []string{}

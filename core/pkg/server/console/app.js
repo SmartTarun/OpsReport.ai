@@ -78,7 +78,9 @@ function envCard(repo, es, next, envInfo) {
     h("span", { class: "mute", style: "text-transform:none;letter-spacing:0;font-weight:400" }, info.approvals ? `  · ${info.approvals} approval${info.approvals > 1 ? "s" : ""}` : "  · auto")));
   if (!cur && !lat) { box.append(h("div", { class: "mute small" }, "Nothing deployed")); return box; }
   if (cur) box.append(h("div", {}, h("a", { href: "#/releases/" + cur.releaseId, class: "mono" }, short(cur.commit, 8)), " ", chip("succeeded")),
-    h("div", { class: "small mute" }, cur.releaseId + " · " + when(cur.updatedAt)));
+    h("div", { class: "small mute" }, cur.releaseId + " · " + when(cur.updatedAt)),
+    (!lat || lat.id === cur.id) && canRelease(repo.repo, es.environment, "release.promote")
+      ? h("button", { class: "small", style: "margin-top:6px", title: "Run this release again, for when the environment drifted from it (resources deleted, account reset). Same gates and approvals as before.", onclick: () => redeploy(cur.releaseId, es.environment) }, "Run again") : null);
   if (lat && (!cur || lat.id !== cur.id)) box.append(h("div", { class: "small", style: "margin-top:6px" }, "Latest: ",
     h("a", { href: "#/releases/" + lat.releaseId, class: "mono" }, short(lat.commit, 8)), " ", chip(lat.status),
     lat.status === "awaiting_approval" ? h("span", { class: "mute" }, ` ${lat.approvers.length}/${lat.requiredApprovals}`) : null));
@@ -94,6 +96,15 @@ async function promote(releaseId, env) {
   try {
     const d = await api(`/api/releases/${releaseId}/promote`, { method: "POST", body: { environment: env } });
     toast(d.status === "awaiting_approval" ? `Promotion to ${env} is waiting for ${d.requiredApprovals} approval(s)` : `Deploying to ${env}`);
+    route();
+  } catch (e) { toast(e.message); }
+}
+
+async function redeploy(releaseId, env) {
+  if (!confirm(`Run ${releaseId} again in ${env}? It goes through the same checks and approvals as before.`)) return;
+  try {
+    const d = await api(`/api/releases/${releaseId}/redeploy`, { method: "POST", body: { environment: env } });
+    toast(d.status === "awaiting_approval" ? `Running again in ${env} once ${d.requiredApprovals} approval(s) are given` : `Running again in ${env}`);
     route();
   } catch (e) { toast(e.message); }
 }

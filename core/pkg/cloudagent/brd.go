@@ -30,11 +30,13 @@ type Requirements struct {
 	RTO          *Field  `json:"rto,omitempty"`
 	RPO          *Field  `json:"rpo,omitempty"`
 	Regions      []Field `json:"regions,omitempty"`
-	Compliance   []Field `json:"compliance,omitempty"`
-	Clouds       []Field `json:"preferredClouds,omitempty"`
-	Budget       *Field  `json:"budgetMonthly,omitempty"` // in the document's currency
-	Database     *Field  `json:"database,omitempty"`
-	Databases    []Field `json:"databases,omitempty"` // every database the document allows ("PostgreSQL or DynamoDB")
+	// PreferredRegion is a cloud region named in the document ("us-east-2").
+	PreferredRegion *Field  `json:"preferredRegion,omitempty"`
+	Compliance      []Field `json:"compliance,omitempty"`
+	Clouds          []Field `json:"preferredClouds,omitempty"`
+	Budget          *Field  `json:"budgetMonthly,omitempty"` // in the document's currency
+	Database        *Field  `json:"database,omitempty"`
+	Databases       []Field `json:"databases,omitempty"` // every database the document allows ("PostgreSQL or DynamoDB")
 	// MonthlyRequests is a stated monthly volume: views, requests, orders.
 	MonthlyRequests *Field   `json:"monthlyRequests,omitempty"`
 	StorageGB       *Field   `json:"storageGb,omitempty"`
@@ -73,18 +75,19 @@ func sentences(text string) []string {
 }
 
 var (
-	reNumber  = `(\d[\d,]*(?:\.\d+)?)\s*(k|K|m|M|million|thousand)?`
-	reUsers   = regexp.MustCompile(`(?i)` + reNumber + `\s*\+?\s*(concurrent|simultaneous|active|daily|monthly|registered|internal|named)?\s*(users|customers|shoppers|visitors|sessions)`)
-	reRPS     = regexp.MustCompile(`(?i)` + reNumber + `\s*(requests|req|transactions|orders|tps|rps)\s*(per|/|a)\s*(second|sec|s|minute|min|hour|hr)`)
-	reRPS2    = regexp.MustCompile(`(?i)` + reNumber + `\s*(rps|tps)\b`)
-	reMonthly = regexp.MustCompile(`(?i)` + reNumber + `\s*(?:report |page |dashboard )?(views|visits|requests|api calls|calls|transactions|orders|reports|page loads)\s*(?:a|per|/|each)\s*month`)
-	reAvail   = regexp.MustCompile(`(?i)(99(?:\.\d+)?)\s*%`)
-	reRTO     = regexp.MustCompile(`(?i)\bRTO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
-	reRPO     = regexp.MustCompile(`(?i)\bRPO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
-	reBudget  = regexp.MustCompile(`(?i)(?:budget|spend|cost|run rate)[^.$£€\d]{0,60}([$£€]|USD|GBP|EUR|INR|₹)\s?(\d[\d,]*(?:\.\d+)?)\s*(k|K)?\s*(?:per|a|/)?\s*(month|mo|year|yr|annum)?`)
-	reBudget2 = regexp.MustCompile(`(?i)([$£€]|USD|GBP|EUR|INR|₹)\s?(\d[\d,]*(?:\.\d+)?)\s*(k|K)?\s*(?:per|a|/)\s*(month|mo|year|yr|annum)`)
-	reStorage = regexp.MustCompile(`(?i)(\d[\d,]*(?:\.\d+)?)\s*(GB|TB|PB)\b`)
-	reGoLive  = regexp.MustCompile(`(?i)(?:go[- ]live|launch|in production by|live by)[^.]{0,30}?((?:\d{1,2}\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}|Q[1-4]\s*\d{4}|\d{4}-\d{2}-\d{2})`)
+	reRegionCode = regexp.MustCompile(`(?i)\b(?:us|eu|ap|ca|sa|me|af)-(?:east|west|north|south|central|northeast|southeast|southwest|northwest)-\d\b`)
+	reNumber     = `(\d[\d,]*(?:\.\d+)?)\s*(k|K|m|M|million|thousand)?`
+	reUsers      = regexp.MustCompile(`(?i)` + reNumber + `\s*\+?\s*(concurrent|simultaneous|active|daily|monthly|registered|internal|named)?\s*(users|customers|shoppers|visitors|sessions)`)
+	reRPS        = regexp.MustCompile(`(?i)` + reNumber + `\s*(requests|req|transactions|orders|tps|rps)\s*(per|/|a)\s*(second|sec|s|minute|min|hour|hr)`)
+	reRPS2       = regexp.MustCompile(`(?i)` + reNumber + `\s*(rps|tps)\b`)
+	reMonthly    = regexp.MustCompile(`(?i)` + reNumber + `\s*(?:report |page |dashboard )?(views|visits|requests|api calls|calls|transactions|orders|reports|page loads)\s*(?:a|per|/|each)\s*month`)
+	reAvail      = regexp.MustCompile(`(?i)(99(?:\.\d+)?)\s*%`)
+	reRTO        = regexp.MustCompile(`(?i)\bRTO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
+	reRPO        = regexp.MustCompile(`(?i)\bRPO\b[^0-9]{0,40}(\d+(?:\.\d+)?)\s*(minutes?|mins?|hours?|hrs?|h|seconds?|days?)`)
+	reBudget     = regexp.MustCompile(`(?i)(?:budget|spend|cost|run rate)[^.$£€\d]{0,60}([$£€]|USD|GBP|EUR|INR|₹)\s?(\d[\d,]*(?:\.\d+)?)\s*(k|K)?\s*(?:per|a|/)?\s*(month|mo|year|yr|annum)?`)
+	reBudget2    = regexp.MustCompile(`(?i)([$£€]|USD|GBP|EUR|INR|₹)\s?(\d[\d,]*(?:\.\d+)?)\s*(k|K)?\s*(?:per|a|/)\s*(month|mo|year|yr|annum)`)
+	reStorage    = regexp.MustCompile(`(?i)(\d[\d,]*(?:\.\d+)?)\s*(GB|TB|PB)\b`)
+	reGoLive     = regexp.MustCompile(`(?i)(?:go[- ]live|launch|in production by|live by)[^.]{0,30}?((?:\d{1,2}\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}|Q[1-4]\s*\d{4}|\d{4}-\d{2}-\d{2})`)
 )
 
 var regionWords = []struct{ re, name string }{
@@ -170,7 +173,8 @@ func ExtractRequirements(name, text string) Requirements {
 			}
 		}
 		if req.Users == nil {
-			if m := reUsers.FindStringSubmatch(s); m != nil {
+			// "NFR-1 Users: 40 internal users": skip the "1 Users" of the label
+			for _, m := range reUsers.FindAllStringSubmatch(s, -1) {
 				n := expandNum(m[1], m[2])
 				kind := strings.ToLower(m[3])
 				if kind == "" {
@@ -178,7 +182,13 @@ func ExtractRequirements(name, text string) Requirements {
 				}
 				if n >= 10 {
 					req.Users = field(fmt.Sprintf("%.0f %s", n, kind), s)
+					break
 				}
+			}
+		}
+		if req.PreferredRegion == nil {
+			if m := reRegionCode.FindString(s); m != "" && regexp.MustCompile(`(?i)prefer|primary|must|region|host`).MatchString(s) {
+				req.PreferredRegion = field(strings.ToLower(m), s)
 			}
 		}
 		if req.PeakRPS == nil {

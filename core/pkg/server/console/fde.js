@@ -465,10 +465,14 @@ function contractTerms(e) {
     const labels = { tenant: "Tenant", premises: "Space", area: "Area", expiry: "Expiry", base_rent: "Base rent", escalation: "Escalation", cam_share: "CAM share",
       cam_cap: "CAM cap", notice_deadline: "Notice by", holdover: "Holdover" };
     const cell = (a, f) => { const t = a.terms.find((x) => x.field === f); return h("td", { class: "small", title: t ? "Clause: " + t.clause : "not stated" }, t ? t.value : h("span", { class: "mute" }, "—")); };
+    const leases = abs.filter((a) => a.kind !== "agreement"), deals = abs.filter((a) => a.kind === "agreement");
     box.append(h("div", { class: "card" }, h("b", {}, "Contract terms"),
-      h("p", { class: "small mute", style: "margin:4px 0 8px" }, "Read from each contract on this server. Hover a value to see its clause. The assistant answers contract questions from these terms."),
-      h("div", { style: "overflow-x:auto" }, h("table", {}, h("tr", {}, h("th", {}, "Contract"), ...fields.map((f) => h("th", {}, labels[f]))),
-        ...abs.map((a) => h("tr", {}, h("td", { class: "small" }, a.document), ...fields.map((f) => cell(a, f)))))),
+      h("p", { class: "small mute", style: "margin:4px 0 8px" }, "Read from each contract on this server. Hover a value to see its clause. The assistant answers contract questions from these terms and works out notice dates, penalties and credits from them."),
+      leases.length ? h("div", { style: "overflow-x:auto" }, h("table", {}, h("tr", {}, h("th", {}, "Lease"), ...fields.map((f) => h("th", {}, labels[f]))),
+        ...leases.map((a) => h("tr", {}, h("td", { class: "small" }, a.document), ...fields.map((f) => cell(a, f)))))) : null,
+      ...deals.map((a) => h("details", { open: deals.length <= 3, style: "margin-top:8px" }, h("summary", {}, h("b", {}, a.document)),
+        h("table", { class: "props" }, ...a.terms.map((t) => h("tr", {}, h("th", { class: "small" }, t.label), h("td", { class: "small", title: "Clause: " + t.clause }, t.value)))),
+        (a.missing || []).length ? h("div", { class: "small mute" }, "Not stated: " + a.missing.join(", ")) : null)),
       ...abs.flatMap((a) => (a.flags || []).map((f) => h("div", { class: "small", style: "margin-top:6px" }, h("span", { class: "chip queued" }, "check"), " ", a.document, ": ", f)))));
   }).catch(() => {});
   return box;

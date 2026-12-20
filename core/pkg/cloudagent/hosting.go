@@ -243,13 +243,32 @@ func pattern(req Requirements, sz Sizing) string {
 		return "vm"
 	case c == "serverless" || (sz.PeakRPS <= 5 && !sz.HA):
 		return "serverless"
+	case c == "" && sz.PeakRPS <= 50 && sz.MonthlyRequests > 0 && sz.MonthlyRequests < 5e6 && !sz.DR:
+		// Low volume: functions and a pay-per-request database run across
+		// availability zones by design, so they meet 99.9% without paying
+		// for idle replicas.
+		return "serverless"
 	}
 	return "containers"
 }
 
 var patternLabel = map[string]string{"containers": "Managed containers", "kubernetes": "Kubernetes", "serverless": "Serverless", "vm": "Virtual machines"}
 
+// awsRegionNames names the AWS regions a document may ask for by code.
+var awsRegionNames = map[string]string{"us-east-1": "N. Virginia", "us-east-2": "Ohio", "us-west-1": "N. California", "us-west-2": "Oregon",
+	"ca-central-1": "Montreal", "eu-west-1": "Ireland", "eu-west-2": "London", "eu-west-3": "Paris", "eu-central-1": "Frankfurt", "eu-north-1": "Stockholm",
+	"ap-south-1": "Mumbai", "ap-southeast-1": "Singapore", "ap-southeast-2": "Sydney", "ap-northeast-1": "Tokyo", "me-central-1": "UAE", "sa-east-1": "Sao Paulo"}
+
 func regionFor(cat cloudCatalog, req Requirements) (string, string) {
+	if req.PreferredRegion != nil && cat.Label == "AWS" {
+		if n, ok := awsRegionNames[req.PreferredRegion.Value]; ok {
+			area := "US"
+			if len(req.Regions) > 0 {
+				area = req.Regions[0].Value
+			}
+			return req.PreferredRegion.Value + " (" + n + ")", area
+		}
+	}
 	want := "US"
 	if len(req.Regions) > 0 {
 		want = req.Regions[0].Value
@@ -451,6 +470,16 @@ func (a *Agent) Advise(ctx context.Context, req Requirements, prices *HostingPri
 	}
 	if req.Budget != nil {
 		adv.Budget = req.Budget.Value
+		if v, err := strconv.ParseFloat(strings.TrimPrefix(adv.Budget, h.Currency+" "), 64); err == nil && strings.HasPrefix(adv.Budget, h.Currency+" ") {
+			for i, o := range adv.Options {
+				switch {
+				case o.Optimized > v:
+					adv.Options[i].Watch = append(adv.Options[i].Watch, fmt.Sprintf("over the %s budget even after savings (%s a month)", adv.Budget, money(o.Optimized, h.Currency)))
+				case o.Monthly > v:
+					adv.Options[i].Watch = append(adv.Options[i].Watch, fmt.Sprintf("over the %s budget on demand (%s a month); fits only with the savings listed", adv.Budget, money(o.Monthly, h.Currency)))
+				}
+			}
+		}
 	}
 	adv.Summary = adviceSummary(adv)
 	if a != nil {

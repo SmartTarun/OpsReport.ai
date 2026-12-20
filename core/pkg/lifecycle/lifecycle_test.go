@@ -391,3 +391,25 @@ func TestRollback(t *testing.T) {
 		t.Fatalf("after rollback the live one is the rollback: %+v", p)
 	}
 }
+
+// An environment that drifted (resources deleted, account reset) gets the
+// live release again through the same gates.
+func TestRedeployRunsTheLiveReleaseAgain(t *testing.T) {
+	s := open(t, t.TempDir(), Example())
+	r, dev, _, _ := s.CreateRelease(in)
+	if _, _, err := s.Redeploy(r.ID, "qa", "tarun"); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("redeploy where it never ran: %v", err)
+	}
+	succeed(t, s, dev, cfgA)
+	again, created, err := s.Redeploy(r.ID, "dev", "tarun")
+	if err != nil || !created || again.ID == dev.ID || again.Status == Succeeded {
+		t.Fatalf("%+v %v %v", again, created, err)
+	}
+	same, created, _ := s.Redeploy(r.ID, "dev", "tarun")
+	if created || same.ID != again.ID {
+		t.Fatalf("not idempotent: %s vs %s", same.ID, again.ID)
+	}
+	if _, _, err := s.Redeploy(r.ID, "staging", "tarun"); !errors.Is(err, ErrUnknownEnv) {
+		t.Fatalf("%v", err)
+	}
+}

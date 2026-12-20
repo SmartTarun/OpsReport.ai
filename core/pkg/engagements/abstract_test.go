@@ -54,6 +54,8 @@ func TestAbstractContractReadsTermsWithClauses(t *testing.T) {
 }
 
 func TestAbstractContractDeadlinesAndFlags(t *testing.T) {
+	abstractNow = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) } // before the notice deadline
+	defer func() { abstractNow = time.Now }()
 	a := AbstractContract("lumen.pdf", retailLease)
 	for f, v := range map[string]string{"cam_cap": "none", "holdover": "150% of the last base rent", "notice": "6 months before expiry",
 		"escalation": "2.5% a year", "notice_deadline": "April 30, 2026"} { // not May 1: six months before October 31

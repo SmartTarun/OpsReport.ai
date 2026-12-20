@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,11 +88,21 @@ func (o Options) releaseResults(e engagements.Engagement) []engagements.DeckResu
 		if rn.ReleaseID == "" {
 			src = repo + " at " + rn.Commit[:min(7, len(rn.Commit))]
 		}
+		cur := "" // a "currency" result names the money figures' currency
 		for _, it := range rn.Package.Results {
-			if k := strings.ToLower(it.Key); k == "status" || k == "ok" || k == "health" {
-				continue // a health flag, not a business figure
+			if strings.EqualFold(it.Key, "currency") {
+				cur = strings.ToUpper(strings.TrimSpace(it.Value))
 			}
-			out = append(out, engagements.DeckResult{Label: humanKey(it.Key), Value: figure(it.Key, it.Value), Source: src})
+		}
+		for _, it := range rn.Package.Results {
+			if k := strings.ToLower(it.Key); k == "status" || k == "ok" || k == "health" || k == "currency" {
+				continue // a health flag or the unit, not a business figure
+			}
+			v := figure(it.Key, it.Value)
+			if cur != "" && moneyKeyRE.MatchString(it.Key) && !strings.HasSuffix(v, "%") {
+				v = cur + " " + v
+			}
+			out = append(out, engagements.DeckResult{Label: humanKey(it.Key), Value: v, Source: src})
 		}
 	}
 	return out
@@ -102,6 +113,13 @@ func humanKey(k string) string {
 	switch strings.ToLower(k) {
 	case "asof", "as_of":
 		return "Figures as of"
+	case "month", "period":
+		return "Period"
+	}
+	for _, suf := range []string{"_pct", "_percent", "-pct"} {
+		if strings.HasSuffix(strings.ToLower(k), suf) {
+			return humanKey(k[:len(k)-len(suf)]) // the value carries the %
+		}
 	}
 	words := strings.Fields(strings.NewReplacer("_", " ", "-", " ").Replace(k))
 	for i, w := range words {
@@ -122,12 +140,17 @@ func figure(key, v string) string {
 	if err != nil || strings.Contains(strings.ToLower(key), "version") {
 		return v
 	}
+	if kl := strings.ToLower(key); strings.HasSuffix(kl, "pct") || strings.HasSuffix(kl, "percent") || strings.HasSuffix(kl, "rate_pct") {
+		return strconv.FormatFloat(f, 'f', -1, 64) + "%"
+	}
 	if f == float64(int64(f)) && !strings.Contains(v, ".") {
 		return group(strconv.FormatInt(int64(f), 10))
 	}
 	whole, frac, _ := strings.Cut(strconv.FormatFloat(f, 'f', 2, 64), ".")
 	return group(whole) + "." + frac
 }
+
+var moneyKeyRE = regexp.MustCompile(`(?i)(value|rent|revenue|cost|credit|penalt|liabil|balance|saving|spend|price|fee|amount|owed|loss|spoil)`)
 
 func money(f float64) string { return figure("", strconv.FormatFloat(f, 'f', 2, 64)) }
 
