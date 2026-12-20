@@ -148,6 +148,9 @@ var customerWrites = regexp.MustCompile(`^/api/(engagements/[^/]+/(requirements/
 
 // teamReads are delivery-team pages a customer account cannot open: code,
 // modules, runs, access tokens and server settings.
+// consoleOnly are the writes a personal access token may not make.
+var consoleOnly = regexp.MustCompile(`^/api/(tokens|rbac|ai/settings|ai/copilot)(/|$)|^/api/connections(/[^/]+)?$`)
+
 var teamReads = regexp.MustCompile(`^/api/(repos|modules|runs|tokens|pipeline|ai/settings|ai/providers|rbac|fde/dashboard|releases|environments|overview|deployments|graph/(schema|objects|object|events|verify)|connectors|connections)(/|$)`)
 
 // engagementPath picks the engagement id out of /api/engagements/{id}/...
@@ -169,6 +172,13 @@ func (o Options) guard(h http.Handler) http.Handler {
 			c.Engagement = q // e.g. the assistant status shown on an engagement page
 		}
 		r = r.WithContext(llm.WithCaller(r.Context(), c))
+		// A personal access token drives releases from the command line. It
+		// may not mint more tokens or change who can do what: a stolen token
+		// must not outlive its own revocation or grant itself more power.
+		if id, ok := webauth.IdentityFrom(r.Context()); ok && id.Via == "token" && r.Method != http.MethodGet && r.Method != http.MethodHead && consoleOnly.MatchString(r.URL.Path) {
+			writeJSON(w, http.StatusForbidden, errBody("an access token cannot change tokens, roles, AI settings or database connections: sign in to the console for that"))
+			return
+		}
 		if id, ok := webauth.IdentityFrom(r.Context()); ok && o.Roles.RBAC != nil && id.Groups != nil {
 			o.Roles.RBAC.NoteGroups(who, id.Groups) // groups from the identity provider map to roles
 		}

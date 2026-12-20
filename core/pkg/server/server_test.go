@@ -104,7 +104,7 @@ func TestAPI_RequiresSession(t *testing.T) {
 
 func TestPublicEndpoints(t *testing.T) {
 	srv, _ := setup(t)
-	for p, want := range map[string]string{"/healthz": "ok", "/": "Sign in with GitHub", "/metrics": ""} {
+	for p, want := range map[string]string{"/healthz": "ok", "/": "Sign in with GitHub"} {
 		resp, err := http.Get(srv.URL + p)
 		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("%s: %v", p, err)
@@ -117,5 +117,40 @@ func TestPublicEndpoints(t *testing.T) {
 		if resp.Header.Get("X-Frame-Options") != "DENY" {
 			t.Errorf("%s: missing security headers", p)
 		}
+	}
+}
+
+// /metrics names customer repositories: it needs a sign-in, or the scrape token.
+func TestMetricsNeedSignInOrToken(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	s := dsse.NewEd25519Signer(priv)
+	eng, err := pipeline.New(pipeline.Config{DataDir: t.TempDir(), Signer: s, Trust: dsse.NewKeyring(s.Verifier()),
+		AWS: &awsapi.Client{Endpoint: "http://127.0.0.1:1"}, Backend: pipeline.Backend{Bucket: "b", LockTable: "l"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &webauth.Authenticator{AllowedLogins: []string{"tarun"}, SessionKey: []byte(strings.Repeat("k", 32))}
+	srv := httptest.NewServer(Handler(Options{Auth: a, WebhookSecret: secret, Engine: eng, Monitor: &monitor.Monitor{}, MetricsToken: "scrape-me"}))
+	defer srv.Close()
+	get := func(auth string) int {
+		req, _ := http.NewRequest("GET", srv.URL+"/metrics", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if c := get(""); c != 401 {
+		t.Errorf("anonymous /metrics: %d", c)
+	}
+	if c := get("Bearer wrong"); c != 401 {
+		t.Errorf("wrong token: %d", c)
+	}
+	if c := get("Bearer scrape-me"); c != 200 {
+		t.Errorf("scrape token: %d", c)
 	}
 }

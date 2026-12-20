@@ -95,6 +95,12 @@ func (o Options) registerAISettings(mux *http.ServeMux) {
 		}
 		var p llm.Provider
 		var err error
+		// Testing a new endpoint makes the server call any URL given, so it
+		// is for the people who may set it; anyone may test the current one.
+		if in.Config != nil && !o.Roles.Admin(login(r)) {
+			writeJSON(w, http.StatusForbidden, errBody("only people who may change the AI settings can test a new endpoint"))
+			return
+		}
 		if in.Config != nil {
 			p, err = st.Preview(aiScope, *in.Config, in.key(), nil)
 		} else {

@@ -81,6 +81,7 @@ from `examples/localstack-app`. Steps:
 | `OPRELEASE_CUSTOMERS` | customer sponsor logins: they see only the engagements that invite them (plus the sample), ask the assistant and give the customer's sign-off, and change nothing else |
 | `OPRELEASE_PEOPLE` | display names shown instead of logins, e.g. `maya=Maya Patel;acme-sponsor=Dana Reed` |
 | `OPRELEASE_ADMINS` | logins that may change server-wide settings such as the AI provider (empty = anyone who is not a customer) |
+| `OPRELEASE_METRICS_TOKEN` | lets a Prometheus scraper read `/metrics` with `Authorization: Bearer <token>`; without it `/metrics` needs a sign-in |
 | `OPRELEASE_APPROVERS` | who may approve each environment, e.g. `qa=qa-lead,release-manager;prod=qa-lead,release-manager` (unset = anyone except the pusher and requester) |
 | `OPRELEASE_SESSION_KEY` | >= 32 chars; random per boot if unset |
 | `OPRELEASE_RELEASE_BRANCHES` | default: the repository's default branch |

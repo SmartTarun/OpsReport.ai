@@ -33,6 +33,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -61,8 +62,12 @@ import (
 type Options struct {
 	Auth          *webauth.Authenticator
 	WebhookSecret []byte
-	Engine        *pipeline.Engine
-	Monitor       *monitor.Monitor
+	// MetricsToken, when set, lets a scraper read /metrics with
+	// "Authorization: Bearer <token>". Otherwise /metrics needs a sign-in:
+	// its labels name customer repositories and health checks.
+	MetricsToken string
+	Engine       *pipeline.Engine
+	Monitor      *monitor.Monitor
 
 	Lifecycle  *lifecycle.Service // environments, promotions, approvals (nil = off)
 	Repos      *gitserver.Server  // built-in Git hosting (nil = off)
@@ -127,9 +132,16 @@ func Handler(o Options) http.Handler {
 	}))))
 	mux.Handle("GET /api/health", a.Require(http.HandlerFunc(o.health)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+	metrics := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		_ = o.Engine.Metrics().WritePrometheus(w)
+	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		if t := o.MetricsToken; t != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+t)) == 1 {
+			metrics(w, r)
+			return
+		}
+		a.Require(metrics).ServeHTTP(w, r)
 	})
 	o.registerConsole(mux)
 	o.registerGraph(mux)

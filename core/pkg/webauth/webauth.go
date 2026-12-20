@@ -16,6 +16,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -248,6 +249,13 @@ func (a *Authenticator) startSession(w http.ResponseWriter, r *http.Request, id 
 
 // Logout clears the session (POST /auth/logout).
 func (a *Authenticator) Logout(w http.ResponseWriter, r *http.Request) {
+	// Another site must not sign people out: browsers send Origin on a POST.
+	if o := r.Header.Get("Origin"); o != "" {
+		if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+			http.Error(w, "sign out from this site only", http.StatusForbidden)
+			return
+		}
+	}
 	http.SetCookie(w, a.cookie(SessionCookie, "", -1))
 	w.WriteHeader(http.StatusNoContent)
 }

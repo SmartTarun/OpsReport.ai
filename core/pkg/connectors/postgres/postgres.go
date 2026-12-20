@@ -21,6 +21,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -386,7 +387,9 @@ func (d dialer) DialTimeout(network, addr string, t time.Duration) (net.Conn, er
 }
 
 func (dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	var nd net.Dialer
+	// Checked on the address actually dialled (after DNS), so a name that
+	// resolves to a cloud metadata service cannot be used to reach it.
+	nd := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error { return refuseAddr(address) }}
 	c, err := nd.DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, err
@@ -404,4 +407,23 @@ func (c *limitConn) Read(p []byte) (int, error) {
 		return 0, errors.New("the result is too large, select fewer columns or rows")
 	}
 	return c.r.Read(p)
+}
+
+// refuseAddr turns away addresses no customer database lives at: link-local
+// (169.254.0.0/16 holds cloud metadata services that hand out credentials),
+// unspecified and multicast. Private and loopback addresses stay allowed:
+// customer databases sit on private networks.
+func refuseAddr(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("not an IP address: %s", host)
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.ParseIP("fd00:ec2::254")) {
+		return fmt.Errorf("%s is a link-local, metadata or unspecified address, not a database", ip)
+	}
+	return nil
 }

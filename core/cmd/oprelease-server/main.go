@@ -285,7 +285,7 @@ func run() error {
 	go eng.Start(ctx)
 	go mon.Run(ctx)
 
-	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), Engine: eng, Monitor: mon, Lifecycle: lc,
+	opts := server.Options{Auth: auth, WebhookSecret: []byte(whSecret), MetricsToken: env("OPRELEASE_METRICS_TOKEN", ""), Engine: eng, Monitor: mon, Lifecycle: lc,
 		Modules: catalog, ModulesRepo: modulesRepo}
 	// Built-in Git hosting: pushes start releases like GitHub webhooks.
 	if env("OPRELEASE_REPOS", "true") == "true" {

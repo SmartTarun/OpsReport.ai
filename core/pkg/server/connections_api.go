@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"github.com/SmartTarun/OpsReport.ai/core/pkg/webauth"
 	"net/http"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/connectors"
@@ -48,6 +49,10 @@ func (o Options) registerConnections(mux *http.ServeMux) {
 	route := func(a rbac.Action, pattern string, h http.HandlerFunc) {
 		mux.Handle(pattern, o.Auth.Require(jsonOnly(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store") // customer data
+			if id, ok := webauth.IdentityFrom(r.Context()); ok && id.Via == "token" && r.Method != http.MethodGet && consoleOnly.MatchString(r.URL.Path) {
+				writeJSON(w, http.StatusForbidden, errBody("an access token cannot add, change or remove database connections: sign in to the console for that"))
+				return
+			}
 			who := login(r)
 			if o.Roles.Customer(who) {
 				writeJSON(w, http.StatusForbidden, errBody("databases are for the delivery team"))
