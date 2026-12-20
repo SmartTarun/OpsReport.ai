@@ -358,6 +358,53 @@ func (s *Service) Promote(releaseID, env, by string) (Deployment, bool, error) {
 	return dep, true, nil
 }
 
+// ErrNotLive is returned when a release asked to redeploy is not the one
+// live in that environment (that is a rollback or a promotion instead).
+var ErrNotLive = errors.New("lifecycle: this release is not the one live in that environment")
+
+// Redeploy runs the release that is live in env again, for when the
+// environment drifted from it (resources deleted by hand, an account reset).
+// It is a new deployment through the same gates and approvals as the first.
+// Idempotent: a redeploy already waiting or running is returned with
+// created=false.
+func (s *Service) Redeploy(releaseID, env, by string) (Deployment, bool, error) {
+	s.mu.Lock()
+	r, ok := s.data.Releases[releaseID]
+	if !ok {
+		s.mu.Unlock()
+		return Deployment{}, false, ErrNotFound
+	}
+	if !slices.Contains(r.Phases, env) {
+		s.mu.Unlock()
+		return Deployment{}, false, fmt.Errorf("%w: %s not in %v", ErrUnknownEnv, env, r.Phases)
+	}
+	var live *Deployment
+	for _, d := range s.data.Deployments {
+		if d.Repo == r.Repo && d.Environment == env && d.Status.Active() && (live == nil || d.ID > live.ID) {
+			live = d
+		}
+	}
+	switch {
+	case live == nil || live.ReleaseID != releaseID:
+		s.mu.Unlock()
+		return Deployment{}, false, ErrNotLive
+	case live.Status != Succeeded:
+		d := cloneDep(live)
+		s.mu.Unlock()
+		return d, false, nil
+	}
+	d := s.newDeploymentLocked(r, env, by)
+	if err := s.saveLocked(); err != nil {
+		s.mu.Unlock()
+		return Deployment{}, false, err
+	}
+	dep := cloneDep(d)
+	s.mu.Unlock()
+	s.recordDeployment(dep, by)
+	s.fire(dep)
+	return dep, true, nil
+}
+
 // RollbackPlan is what a rollback would do: from the release live in an
 // environment back to an earlier release that succeeded there.
 type RollbackPlan struct {

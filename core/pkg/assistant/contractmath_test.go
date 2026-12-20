@@ -119,3 +119,15 @@ func TestPlanSummaryMayNotOverclaim(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestSeveralTermsAnsweredFromTheContract(t *testing.T) {
+	got := termAnswer("What is Polar Freight's late delivery penalty, its cap, and its liability cap for a temperature excursion?", coldAbstracts())
+	for _, want := range []string{"From the Polar Freight Inc contract:", "Late penalty: 1.5% of the load value per full hour late", "Late grace period: 60 minutes", "Late penalty cap: 10% of the load value", "Liability cap: USD 40,000"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	if termAnswer("What is the Polar liability cap?", coldAbstracts()) != "" {
+		t.Error("a one-term question is left to the model")
+	}
+}

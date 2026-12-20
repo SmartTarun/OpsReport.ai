@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -297,4 +298,42 @@ func workedClauses(q string, terms []engagements.Hit) string {
 		}
 	}
 	return ""
+}
+
+// termAnswer answers a question that asks for several terms of one contract
+// ("its late penalty, the cap and the liability cap") straight from the
+// terms: small models drop or contradict one of them.
+func termAnswer(q string, abs []engagements.Abstract) string {
+	pick := aboutContracts(abs, q)
+	if len(pick) != 1 {
+		return ""
+	}
+	a := pick[0]
+	var fields []string
+	add := func(f string) {
+		if _, ok := a.Get(f); ok && !slices.Contains(fields, f) {
+			fields = append(fields, f)
+		}
+	}
+	asked := 0
+	for _, w := range termWords {
+		if w.re.MatchString(q) {
+			asked++
+			add(w.field)
+			if w.field == "late_penalty" {
+				add("grace")
+				add("penalty_cap")
+			}
+		}
+	}
+	if asked < 2 || len(fields) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "From the %s contract:", contractName(a))
+	for _, f := range fields {
+		t, _ := a.Get(f)
+		fmt.Fprintf(&b, "\n- %s: %s", t.Label, t.Value)
+	}
+	return b.String()
 }

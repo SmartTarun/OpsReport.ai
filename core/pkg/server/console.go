@@ -123,6 +123,21 @@ func (o Options) registerConsole(mux *http.ServeMux) {
 			}
 			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
 		})
+		// Run the live release again where the environment drifted from it.
+		api("POST /api/releases/{id}/redeploy", func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Environment string `json:"environment"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			d, created, err := lc.Redeploy(r.PathValue("id"), in.Environment, login(r))
+			if err != nil {
+				writeJSON(w, lifecycleCode(err), errBody(err.Error()))
+				return
+			}
+			writeJSON(w, map[bool]int{true: http.StatusCreated, false: http.StatusOK}[created], d)
+		})
 		// Roll an environment back to an earlier release that succeeded there.
 		// dryRun returns the plan only. A rollback is a new deployment: the
 		// environment's approvals and the pipeline's gates apply.
@@ -431,7 +446,7 @@ func lifecycleCode(err error) int {
 	case errors.Is(err, lifecycle.ErrSelfApproval), errors.Is(err, lifecycle.ErrNotApprover):
 		return http.StatusForbidden
 	case errors.Is(err, lifecycle.ErrNotInOrder), errors.Is(err, lifecycle.ErrNotAwaiting), errors.Is(err, lifecycle.ErrBadTransition),
-		errors.Is(err, lifecycle.ErrNoRollback), errors.Is(err, lifecycle.ErrInProgress):
+		errors.Is(err, lifecycle.ErrNoRollback), errors.Is(err, lifecycle.ErrInProgress), errors.Is(err, lifecycle.ErrNotLive):
 		return http.StatusConflict
 	case errors.Is(err, lifecycle.ErrUnknownEnv), errors.Is(err, approval.ErrInvalid):
 		return http.StatusBadRequest

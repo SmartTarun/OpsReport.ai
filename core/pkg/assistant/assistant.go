@@ -194,7 +194,11 @@ func (a *Assistant) ground(e engagements.Engagement, q string) grounding {
 		hits[i].Label = fmt.Sprintf("D%d", i+1)
 	}
 	abs := a.Eng.Abstracts(e.ID)
-	return grounding{Hits: hits, Terms: contractTerms(abs, q), Worked: contractMath(q, abs), Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
+	worked := contractMath(q, abs)
+	if worked == "" {
+		worked = termAnswer(q, abs)
+	}
+	return grounding{Hits: hits, Terms: contractTerms(abs, q), Worked: worked, Reqs: a.Eng.Requirements(e.ID), Facts: a.Facts.For(e)}
 }
 
 // Ask records the user's question and the assistant's answer. Requests to
