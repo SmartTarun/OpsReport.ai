@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -130,8 +131,18 @@ func (o Options) registerRBAC(mux *http.ServeMux) {
 		var in struct {
 			Engagements []string `json:"engagements"`
 			Repos       []string `json:"repos"`
+			// The rest of what GET returns, so a client can send the team
+			// back as it read it; these are not changed here.
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			CreatedBy string          `json:"createdBy"`
+			CreatedAt json.RawMessage `json:"createdAt"`
 		}
 		if !decode(w, r, &in) {
+			return
+		}
+		if in.ID != "" && in.ID != id {
+			writeJSON(w, http.StatusBadRequest, errBody("id in the body does not match the team in the path"))
 			return
 		}
 		if !org {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -215,7 +216,7 @@ func (e *Engine) prepareSrc(ctx context.Context, runID string, so source, commit
 		// plugin-cache install), which changes the config root hash of the same
 		// commit and would make a known-good rollback unprovable.
 		if _, err := e.tf(ctx, w.Dir, "init", "-input=false", "-no-color", "-reconfigure", "-lockfile=readonly", "-backend-config="+bcfg); err != nil {
-			return nil, err
+			return nil, lockHint(err, w.Name)
 		}
 		e.step(runID, label+"terraform.init", "ok", w.Name)
 	}
@@ -348,4 +349,15 @@ func (e *Engine) Plans(runID string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("run %s kept no Terraform plan (only infrastructure runs plan)", runID)
 	}
 	return out, nil
+}
+
+// lockHint adds the fix when the committed lock file was made on another
+// platform (a laptop on macOS, a Linux CI) and lacks this server's checksums:
+// the lock file stays authoritative, so the fix is to record both platforms.
+func lockHint(err error, dir string) error {
+	m := err.Error()
+	if !strings.Contains(m, "doesn't match any of the checksums") && !strings.Contains(m, "the lock file") && !strings.Contains(m, "locked provider") {
+		return err
+	}
+	return fmt.Errorf("%w\nFix: the committed %s/.terraform.lock.hcl has no checksum for this server's platform (%s_%s). Copy the terraform { required_providers } block into an empty folder, run\n  terraform providers lock -platform=linux_amd64 -platform=windows_amd64 -platform=darwin_arm64\nthere, and commit the .terraform.lock.hcl it writes in place of this one", err, dir, runtime.GOOS, runtime.GOARCH)
 }

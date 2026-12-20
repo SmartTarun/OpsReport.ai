@@ -44,6 +44,15 @@ func TestRolesAndTeams(t *testing.T) {
 		t.Fatal(code)
 	}
 	c.call("tarun", "PUT", "/api/rbac/teams/"+retail.ID, map[string]any{"engagements": []string{n2.ID}}, nil)
+	// the team can be sent back as it was read
+	back := map[string]any{"id": retail.ID, "name": retail.Name, "createdBy": "tarun", "createdAt": "2026-12-20T00:00:00Z", "engagements": []string{n2.ID}}
+	if code := c.call("tarun", "PUT", "/api/rbac/teams/"+retail.ID, back, nil); code != 200 {
+		t.Fatalf("team as read: %d", code)
+	}
+	back["id"] = pay.ID
+	if code := c.call("tarun", "PUT", "/api/rbac/teams/"+retail.ID, back, nil); code != 400 {
+		t.Fatalf("mismatched id: %d", code)
+	}
 	for _, b := range []rbac.Binding{
 		{Subject: "priya", Role: rbac.TeamAdmin, Team: pay.ID},
 		{Subject: "sam", Role: rbac.Approver, Environment: "qa"},
