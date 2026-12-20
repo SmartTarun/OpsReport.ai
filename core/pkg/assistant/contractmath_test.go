@@ -131,3 +131,18 @@ func TestSeveralTermsAnsweredFromTheContract(t *testing.T) {
 		t.Error("a one-term question is left to the model")
 	}
 }
+
+func TestPlanUsesTheAgreedHypercare(t *testing.T) {
+	a, e := setup(t)
+	e.Handover = &engagements.Handover{Hypercare: "3 weeks after go-live, 6:00-20:00 ET", Owners: []string{"Engine: Quality systems"}}
+	if _, err := a.Eng.Update(e.ID, e, "tarun"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := a.DraftGoLivePlan(context.Background(), e.ID, "tarun")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.Content, "## Hypercare\n\n3 weeks after go-live, 6:00-20:00 ET.") || strings.Contains(d.Content, "Two weeks") || !strings.Contains(d.Content, "- Engine: Quality systems") {
+		t.Fatalf("%s", d.Content)
+	}
+}

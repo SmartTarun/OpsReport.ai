@@ -522,7 +522,14 @@ func (a *Assistant) DraftGoLivePlan(ctx context.Context, eid, by string) (engage
 	}
 	fmt.Fprintf(&b, "%d. Customer acceptance against each requirement's criteria; sign-off recorded and signed in Ops-release.ai.\n", len(envs)+1)
 	b.WriteString("\n## Rollback\n\nIf health checks fail after a release, Ops-release.ai restores the last known-good release automatically and records it. A manual rollback is a promotion of that same signed release.\n")
-	b.WriteString("\n## Hypercare\n\nTwo weeks after go-live: daily health review, open issues triaged against the requirements, then hand-over and engagement close.\n")
+	if e.Handover != nil && e.Handover.Hypercare != "" { // what was agreed with the customer
+		b.WriteString("\n## Hypercare\n\n" + e.Handover.Hypercare + ". Daily health review, open issues triaged against the requirements, then hand-over and engagement close.\n")
+		if len(e.Handover.Owners) > 0 {
+			b.WriteString("\nOwners after hand-over:\n\n- " + strings.Join(e.Handover.Owners, "\n- ") + "\n")
+		}
+	} else {
+		b.WriteString("\n## Hypercare\n\nTwo weeks after go-live (agree the length and contacts with the customer and add them to the engagement): daily health review, open issues triaged against the requirements, then hand-over and engagement close.\n")
+	}
 	b.WriteString("\n## Compliance evidence\n\nExport the engagement evidence pack (signed requirement sign-offs, approvals, policy attestations and the audit trail) from the Evidence tab.\n")
 	content, gen := b.String(), "rules"
 	if a.Status(ctx).Mode == "model" {
