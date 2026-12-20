@@ -235,6 +235,13 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 	g := a.ground(e, question)
 	msg := engagements.Message{Role: "assistant", Author: "assistant", Sources: g.sources()}
 	why := "local model not running"
+	if g.Worked != "" {
+		// A sum worked out from the contract terms is the answer: small
+		// models restate it with invented steps, so it goes out as worked,
+		// with the clause it rests on.
+		msg.Text, msg.Mode = g.Worked+" [W1]"+workedClauses(question, g.Terms), "worked from the contract"
+		return a.Eng.AppendMessage(eid, msg)
+	}
 	if st := a.Status(ctx); st.Mode == "model" {
 		msgs := []ChatMessage{{Role: "system", Content: systemPrompt + "\n\nCONTEXT:\n" + g.render(e)}}
 		for _, h := range history {
@@ -294,7 +301,11 @@ var (
 // digits appear everywhere in labels and dates.
 func ungrounded(answer, known string) []string {
 	norm := func(s string) string {
-		return strings.TrimSuffix(strings.ReplaceAll(strings.TrimRight(s, ","), ",", ""), ".0")
+		s = strings.ReplaceAll(strings.TrimRight(s, ","), ",", "")
+		if strings.Contains(s, ".") { // 40,000.00 is the 40,000 the contract wrote
+			s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+		}
+		return s
 	}
 	unit := func(u string) string { return strings.TrimSuffix(strings.ToLower(u), "s") }
 	have := map[string]bool{}

@@ -526,11 +526,17 @@ func (a *Assistant) DraftGoLivePlan(ctx context.Context, eid, by string) (engage
 	b.WriteString("\n## Compliance evidence\n\nExport the engagement evidence pack (signed requirement sign-offs, approvals, policy attestations and the audit trail) from the Evidence tab.\n")
 	content, gen := b.String(), "rules"
 	if a.Status(ctx).Mode == "model" {
-		prompt := "Write a three-sentence executive summary for a customer stakeholder of this go-live plan. Plain business language, no headings.\n\n" + content
+		facts := planFacts(reqs)
+		prompt := "Write a three-sentence executive summary for a customer stakeholder of this go-live plan. Plain business language, no headings, no preamble. State the status exactly as these facts give it and claim nothing more: " + facts + "\n\n" + content
 		if s, err := a.LLM.Chat(ctx, []ChatMessage{{Role: "user", Content: prompt}}); err == nil && s != "" {
-			content = strings.Replace(content, "\n## Scope", "\n## Executive summary\n\n"+s+"\n\n## Scope", 1)
-			gen = modelName(ctx, a.LLM)
+			if s = cleanSummary(s); s != "" && !overclaims(s, reqs) && len(ungrounded(s, content+"\n"+facts)) == 0 {
+				content = strings.Replace(content, "\n## Scope", "\n## Executive summary\n\n"+s+"\n\n## Scope", 1)
+				gen = modelName(ctx, a.LLM)
+			}
 		}
+	}
+	if gen == "rules" {
+		content = strings.Replace(content, "\n## Scope", "\n## Executive summary\n\n"+planFacts(reqs)+"\n\n## Scope", 1)
 	}
 	var src []string
 	for _, r := range reqs {
@@ -557,4 +563,50 @@ func thousands(v float64) string {
 		b.WriteString("." + frac)
 	}
 	return b.String()
+}
+
+func mustStatus(reqs []engagements.Requirement) (done, total int, open []string) {
+	for _, r := range reqs {
+		if r.Priority != "must" {
+			continue
+		}
+		total++
+		if r.Status == "signed-off" || r.Status == "delivered" {
+			done++
+		} else {
+			open = append(open, r.Title)
+		}
+	}
+	return
+}
+
+// planFacts is the plan's status in one or two plain sentences.
+func planFacts(reqs []engagements.Requirement) string {
+	done, total, open := mustStatus(reqs)
+	signed := 0
+	for _, r := range reqs {
+		if r.Status == "signed-off" {
+			signed++
+		}
+	}
+	s := fmt.Sprintf("%d of %d must-have requirements are delivered and %d of %d requirements are signed off by the customer.", done, total, signed, len(reqs))
+	if len(open) > 0 {
+		s += " Still open before go-live: " + strings.Join(open, ", ") + "."
+	}
+	return s
+}
+
+var (
+	preambleRE = regexp.MustCompile(`(?i)^\s*(here(?:'s| is)|sure|certainly|below is)\b[^\n]*:\s*\n+`)
+	allMustRE  = regexp.MustCompile(`(?i)\ball\b[^.]{0,30}\b(must|requirements)\b[^.]{0,30}\b(deliver|complet|done|met)|\b(deliver|complet|met)\w*\s+(?:all|every)\b[^.]{0,20}\b(must|requirement)`)
+)
+
+func cleanSummary(s string) string {
+	return strings.TrimSpace(preambleRE.ReplaceAllString(strings.TrimSpace(s), ""))
+}
+
+// overclaims is true when a summary says everything is delivered and it is not.
+func overclaims(s string, reqs []engagements.Requirement) bool {
+	done, total, _ := mustStatus(reqs)
+	return done < total && allMustRE.MatchString(s)
 }

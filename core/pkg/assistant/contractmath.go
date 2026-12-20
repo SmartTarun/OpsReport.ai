@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SmartTarun/OpsReport.ai/core/pkg/engagements"
 )
@@ -66,7 +68,12 @@ func num(s string) float64 {
 	return f
 }
 
+var soonestRE = regexp.MustCompile(`(?i)\b(soonest|earliest|next|upcoming|first|due soon|coming up)\b.*\b(deadline|decision|notice|renew\w*|expir\w*|end)\b|\b(deadline|decision|notice|renew\w*)\w*\b.*\b(soonest|earliest|next|upcoming|first)\b`)
+
 func contractMath(q string, abs []engagements.Abstract) string {
+	if soonestRE.MatchString(q) {
+		return deadlines(abs)
+	}
 	pick := aboutContracts(abs, q)
 	if len(pick) != 1 {
 		// one contract has the term the question is about: use it
@@ -214,13 +221,14 @@ var (
 	usdPctRE    = regexp.MustCompile(`\b(?:USD|\$)\s?(\d+(?:\.\d+)?\s?%)`)
 	sentenceRE  = regexp.MustCompile(`[^.!?\n]*[.!?]?`)
 	notStatedRE = regexp.MustCompile(`(?i)\b(do(?:es)? not state|not provided|cannot (?:calculate|determine)|i apologi[sz]e|no information)`)
+	apologyRE   = regexp.MustCompile(`(?i)^\s*(i apologi[sz]e[^.]*\.|sorry[^.]*\.)\s*`)
 )
 
 // tidyAnswer fixes what small models get wrong around contract figures: a
 // percentage written as money ("USD 10%"), and, when the sum was worked out
 // for them, sentences saying the documents do not give it.
 func tidyAnswer(text string, worked bool) string {
-	text = usdPctRE.ReplaceAllString(text, "$1")
+	text = apologyRE.ReplaceAllString(usdPctRE.ReplaceAllString(text, "$1"), "")
 	if !worked || !notStatedRE.MatchString(text) {
 		return text
 	}
@@ -237,4 +245,56 @@ func tidyAnswer(text string, worked bool) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(keep, "\n"))
+}
+
+// deadlines lists every contract's notice deadline, soonest first.
+func deadlines(abs []engagements.Abstract) string {
+	type dl struct {
+		t    time.Time
+		line string
+	}
+	var ds []dl
+	for _, a := range abs {
+		d, ok := a.Get("notice_deadline")
+		if !ok {
+			continue
+		}
+		t, err := time.Parse("January 2, 2006", d.Value)
+		if err != nil {
+			continue
+		}
+		exp, _ := a.Get("expiry")
+		ds = append(ds, dl{t, fmt.Sprintf("%s: notice by %s (term ends %s)", contractName(a), d.Value, exp.Value)})
+	}
+	if len(ds) == 0 {
+		return ""
+	}
+	sort.Slice(ds, func(i, j int) bool { return ds[i].t.Before(ds[j].t) })
+	lines := make([]string, len(ds))
+	for i, d := range ds {
+		lines[i] = fmt.Sprintf("%d. %s", i+1, d.line)
+	}
+	return "Notice deadlines from the contracts, soonest first:\n" + strings.Join(lines, "\n")
+}
+
+// workedClauses quotes the clause behind each term the question is about.
+func workedClauses(q string, terms []engagements.Hit) string {
+	var b strings.Builder
+	for _, w := range termWords {
+		if !w.re.MatchString(q) {
+			continue
+		}
+		l := strings.ToLower(fieldLabel(w.field))
+		for _, t := range terms {
+			if l != "" && strings.HasSuffix(strings.ToLower(t.Title), ", "+l) {
+				_, clause, ok := strings.Cut(t.Text, `(clause: "`)
+				if !ok {
+					clause = t.Text
+				}
+				fmt.Fprintf(&b, "\n\nFrom %s [%s]: \"%s\"", strings.SplitN(t.Title, ",", 2)[0], t.Label, strings.TrimSuffix(clause, `")`))
+				return b.String()
+			}
+		}
+	}
+	return ""
 }

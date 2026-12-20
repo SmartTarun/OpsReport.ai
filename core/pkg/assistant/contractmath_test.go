@@ -68,8 +68,15 @@ func TestAssistantShowsWorkedFigure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.got[0][0].Content, "WORKED OUT FROM THE CONTRACT TERMS") || !strings.Contains(m.Text, "USD 10,000.00") {
-		t.Fatalf("worked figure missing:\ncontext has it: %v\n%s", strings.Contains(f.got[0][0].Content, "USD 10,000.00"), m.Text)
+	if len(f.got) != 0 || m.Mode != "worked from the contract" || !strings.Contains(m.Text, "USD 10,000.00") || !strings.Contains(m.Text, "For each percentage point below") {
+		t.Fatalf("worked answer: model calls %d, mode %q\n%s", len(f.got), m.Mode, m.Text)
+	}
+	// a question with no sum still goes to the model, with the worked
+	// section absent
+	f.replies = []string{"Brightway's service level is 97% [C1]."}
+	m, _ = a.Ask(context.Background(), e.ID, "maya", "What is the Brightway service level?")
+	if len(f.got) != 1 || strings.Contains(f.got[0][0].Content, "WORKED OUT FROM") {
+		t.Fatalf("model calls %d", len(f.got))
 	}
 }
 
@@ -81,7 +88,34 @@ func TestTidyAnswer(t *testing.T) {
 	if got := tidyAnswer(in, true); got != "The formula is 1.5% per hour." {
 		t.Errorf("got %q", got)
 	}
-	if got := tidyAnswer(in, false); got != in {
+	if got := tidyAnswer(in, false); got != strings.TrimPrefix(in, "I apologize for the mistake. ") {
 		t.Errorf("changed an answer with no worked figure: %q", got)
+	}
+}
+
+func TestDeadlinesSoonestFirst(t *testing.T) {
+	got := contractMath("Which carrier contract needs a decision soonest, and by when?", coldAbstracts())
+	if !strings.HasPrefix(got, "Notice deadlines from the contracts, soonest first:\n1. Coldline Haulage LLC: notice by December 30, 2026") ||
+		!strings.Contains(got, "2. Polar Freight Inc: notice by October 2, 2027") {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestFigureCheckReadsDecimals(t *testing.T) {
+	if bad := ungrounded("The cap is USD 40,000.00 per load.", "capped at USD 40,000 per load"); len(bad) != 0 {
+		t.Fatalf("flagged %v", bad)
+	}
+}
+
+func TestPlanSummaryMayNotOverclaim(t *testing.T) {
+	reqs := []engagements.Requirement{{Title: "BR-1 Agreement register", Priority: "must", Status: "agreed"}, {Title: "BR-2", Priority: "must", Status: "signed-off"}}
+	if !overclaims("Our team has delivered all must-have requirements.", reqs) || overclaims("One must-have is still open.", reqs) {
+		t.Fatal("overclaim check")
+	}
+	if got := cleanSummary("Here is a three-sentence executive summary:\n\nWe are on track."); got != "We are on track." {
+		t.Fatalf("%q", got)
+	}
+	if got := planFacts(reqs); got != "1 of 2 must-have requirements are delivered and 1 of 2 requirements are signed off by the customer. Still open before go-live: BR-1 Agreement register." {
+		t.Fatalf("%q", got)
 	}
 }
