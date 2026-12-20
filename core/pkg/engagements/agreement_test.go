@@ -62,6 +62,12 @@ func TestAgreementTerms(t *testing.T) {
 	if p.Kind != "agreement" || len(p.Missing) != 0 || len(p.Flags) != 0 {
 		t.Errorf("polar kind %q missing %v flags %v", p.Kind, p.Missing, p.Flags)
 	}
+	if cl := AbstractContract("coldline.pdf", coldlineText); len(cl.Flags) != 1 || !strings.Contains(cl.Flags[0], "due in 10 days") {
+		t.Errorf("coldline soon flag: %v", cl.Flags)
+	}
+	if false {
+		t.Errorf("polar kind %q missing %v flags %v", p.Kind, p.Missing, p.Flags)
+	}
 	c := terms(AbstractContract("coldline.pdf", coldlineText))
 	for k, v := range map[string]string{"grace": "2 hours", "late_penalty": "USD 150 per full hour late", "penalty_cap": "USD 1,200",
 		"liability_cap": "USD 25,000", "notice_deadline": "December 30, 2026", "rate": "USD 2.60 per loaded mile"} {

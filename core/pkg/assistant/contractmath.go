@@ -209,3 +209,32 @@ func lastFigure(w string) string {
 	}
 	return m[len(m)-1]
 }
+
+var (
+	usdPctRE    = regexp.MustCompile(`\b(?:USD|\$)\s?(\d+(?:\.\d+)?\s?%)`)
+	sentenceRE  = regexp.MustCompile(`[^.!?\n]*[.!?]?`)
+	notStatedRE = regexp.MustCompile(`(?i)\b(do(?:es)? not state|not provided|cannot (?:calculate|determine)|i apologi[sz]e|no information)`)
+)
+
+// tidyAnswer fixes what small models get wrong around contract figures: a
+// percentage written as money ("USD 10%"), and, when the sum was worked out
+// for them, sentences saying the documents do not give it.
+func tidyAnswer(text string, worked bool) string {
+	text = usdPctRE.ReplaceAllString(text, "$1")
+	if !worked || !notStatedRE.MatchString(text) {
+		return text
+	}
+	var keep []string
+	for _, line := range strings.Split(text, "\n") {
+		var b strings.Builder
+		for _, s := range sentenceRE.FindAllString(line, -1) {
+			if !notStatedRE.MatchString(s) {
+				b.WriteString(s)
+			}
+		}
+		if t := strings.TrimSpace(b.String()); t != "" || line == "" {
+			keep = append(keep, t)
+		}
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,11 +88,21 @@ func (o Options) releaseResults(e engagements.Engagement) []engagements.DeckResu
 		if rn.ReleaseID == "" {
 			src = repo + " at " + rn.Commit[:min(7, len(rn.Commit))]
 		}
+		cur := "" // a "currency" result names the money figures' currency
 		for _, it := range rn.Package.Results {
-			if k := strings.ToLower(it.Key); k == "status" || k == "ok" || k == "health" {
-				continue // a health flag, not a business figure
+			if strings.EqualFold(it.Key, "currency") {
+				cur = strings.ToUpper(strings.TrimSpace(it.Value))
 			}
-			out = append(out, engagements.DeckResult{Label: humanKey(it.Key), Value: figure(it.Key, it.Value), Source: src})
+		}
+		for _, it := range rn.Package.Results {
+			if k := strings.ToLower(it.Key); k == "status" || k == "ok" || k == "health" || k == "currency" {
+				continue // a health flag or the unit, not a business figure
+			}
+			v := figure(it.Key, it.Value)
+			if cur != "" && moneyKeyRE.MatchString(it.Key) && !strings.HasSuffix(v, "%") {
+				v = cur + " " + v
+			}
+			out = append(out, engagements.DeckResult{Label: humanKey(it.Key), Value: v, Source: src})
 		}
 	}
 	return out
@@ -138,6 +149,8 @@ func figure(key, v string) string {
 	whole, frac, _ := strings.Cut(strconv.FormatFloat(f, 'f', 2, 64), ".")
 	return group(whole) + "." + frac
 }
+
+var moneyKeyRE = regexp.MustCompile(`(?i)(value|rent|revenue|cost|credit|penalt|liabil|balance|saving|spend|price|fee|amount|owed|loss|spoil)`)
 
 func money(f float64) string { return figure("", strconv.FormatFloat(f, 'f', 2, 64)) }
 

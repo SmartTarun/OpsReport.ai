@@ -72,3 +72,16 @@ func TestAssistantShowsWorkedFigure(t *testing.T) {
 		t.Fatalf("worked figure missing:\ncontext has it: %v\n%s", strings.Contains(f.got[0][0].Content, "USD 10,000.00"), m.Text)
 	}
 }
+
+func TestTidyAnswer(t *testing.T) {
+	if got := tidyAnswer("The cap is USD 10% of the load value per load.", false); got != "The cap is 10% of the load value per load." {
+		t.Errorf("got %q", got)
+	}
+	in := "I apologize for the mistake. According to the CONTEXT, the documents do not state the exact figure. The formula is 1.5% per hour."
+	if got := tidyAnswer(in, true); got != "The formula is 1.5% per hour." {
+		t.Errorf("got %q", got)
+	}
+	if got := tidyAnswer(in, false); got != in {
+		t.Errorf("changed an answer with no worked figure: %q", got)
+	}
+}

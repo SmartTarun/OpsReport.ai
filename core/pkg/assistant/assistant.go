@@ -262,6 +262,7 @@ func (a *Assistant) Ask(ctx context.Context, eid, user, question string) (engage
 					text += "\n\nCheck before relying on this: " + strings.Join(bad, ", ") + " is not written in the documents or the scope."
 				}
 			}
+			text = tidyAnswer(text, g.Worked != "")
 			abs := a.Eng.Abstracts(e.ID)
 			text += termCheck(question, text, abs)
 			// the worked figure is always shown with its working, whatever

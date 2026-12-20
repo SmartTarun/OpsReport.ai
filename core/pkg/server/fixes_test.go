@@ -96,3 +96,11 @@ func TestDeckFigureLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestMoneyKeysTakeTheCurrency(t *testing.T) {
+	for k, want := range map[string]bool{"spoiled_value": true, "carrier_liability": true, "late_penalties": true, "service_credits": true, "shipments": false, "on_time_pct": false} {
+		if moneyKeyRE.MatchString(k) != want {
+			t.Errorf("%s money = %v", k, !want)
+		}
+	}
+}

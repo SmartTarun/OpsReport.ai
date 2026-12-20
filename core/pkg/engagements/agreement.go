@@ -206,8 +206,10 @@ func (a *Abstract) finish(lease bool) {
 		exp, _ := a.Get("expiry")
 		a.Terms = append(a.Terms, Term{Field: "notice_deadline", Label: label, Value: dl.Format("January 2, 2006"),
 			Clause: fmt.Sprintf("%s The term ends %s; %s.", n.Clause, exp.Value, n.Value)})
-		if dl.Before(abstractNow()) {
+		if days := int(dl.Sub(abstractNow()).Hours() / 24); dl.Before(abstractNow()) {
 			a.Flags = append(a.Flags, "The notice deadline ("+dl.Format("January 2, 2006")+") has passed: check what happens now (holdover, renewal or a new contract).")
+		} else if days <= 90 {
+			a.Flags = append(a.Flags, fmt.Sprintf("Notice is due in %d days (by %s): decide now whether to renew, end or renegotiate.", days, dl.Format("January 2, 2006")))
 		}
 	}
 	if _, ok := a.Get("late_penalty"); ok {
